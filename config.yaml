@@ -1,0 +1,18 @@
+models:
+  clip: "openai/clip-vit-base-patch32"
+  yolo: "yolov8n.pt"
+
+processing:
+  batch_size: 8
+  yolo_confidence: 0.35
+  image_formats: [".jpg", ".jpeg", ".png", ".webp", ".gif"]
+
+graph:
+  similarity_top_k: 5
+  similarity_threshold: 0.30
+  cooccur_threshold: 3
+
+paths:
+  input_folder: "input_images"
+  data_folder: "data"
+  viz_folder: "viz"

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# Virtual env
+.venv/
+
+# Generated artifacts
+data/
+viz/index.html
+viz/index_search.html
+viz/previews/
+lib/
+
+# Model weights
+yolov8n.pt
+
+# Local image corpus
+input_images/
+
+# OS/editor
+.DS_Store
