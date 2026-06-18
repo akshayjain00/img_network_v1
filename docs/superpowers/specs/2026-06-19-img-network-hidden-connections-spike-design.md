@@ -1,7 +1,8 @@
 # Hidden-Connections Validation Spike — Design Spec
 
 - **Date:** 2026-06-19
-- **Status:** Loop 4 applied (cross-ref alignment); Loop 5 convergence check
+- **Status:** CONVERGED (stopped by significance rule after Loop 4). Plan-ready. Remaining items are
+  implementation-time precision, not direction-changing — deferred to writing-plans / TDD, not front-loaded.
 - **Project:** `img_network` (personal image knowledge-graph)
 - **Review:** manager-orchestrated maker-checker; Loop 1 = 6 checkers / 57 findings → 19 consolidated recommendations (see §12 Decision Log, §14 Review Log)
 
@@ -461,3 +462,9 @@ this extends an existing bar.
   plan-readiness & fresh-eyes **clean**) → 0 must / 3 should, all stale cross-references left by the
   Loop-3 edits (unpinned L1-bridge test, §3.3 rescale wording, dim-reduction REQUIRED vs optional).
   Applied. readiness `ready_after_minor` → Loop 5 confirms closure.
+- **Stopped by design (after Loop 4).** Per the significance rule: continue review loops only while
+  findings change core **direction / build / architecture**. Loop 1 carried those; Loop 2 was the last
+  with borderline-significant items; Loops 3–4 were parameter-precision and self-introduced cross-ref
+  fixes — no longer significant. Remaining fine-grained choices are deferred to implementation (writing-plans
+  / TDD) rather than front-loaded into the spec. Findings trajectory: 57 → 17 → 10 → 3 (severity falling,
+  plan-readiness & fresh-eyes clean from Loop 4).
