@@ -249,6 +249,26 @@ def command_status(
     return 0
 
 
+def command_connections(config: dict, project_root: Path, top_k: int, seed: int, out: str) -> int:
+    from src.connections.io import load_aligned, write_connections_json
+    from src.connections.engine import build_connections
+    from src.connections.types import ConnectionParams
+    paths = ensure_dirs(project_root, config)
+    data_dir = paths["data_dir"]
+    if not (data_dir / "embeddings.npy").exists():
+        raise FileNotFoundError(f"embeddings.npy not found in {data_dir} — run extract first")
+    embeddings, metadata = load_aligned(data_dir)
+    params = ConnectionParams(seed=seed, top_k=top_k)
+    result = build_connections(embeddings, metadata, params)
+    out_path = Path(out)
+    if not out_path.is_absolute():
+        out_path = data_dir / out
+    write_connections_json(result, out_path, params=params, generated_at=now_utc_iso())
+    print(json.dumps({"connections": len(result.connections), "status": result.status,
+                      "out": str(out_path)}, indent=2))
+    return 0
+
+
 def command_run(config: dict, project_root: Path) -> int:
     paths = ensure_dirs(project_root, config)
     logger = setup_logging(paths["data_dir"] / "pipeline.log")
@@ -328,6 +348,13 @@ def build_parser() -> argparse.ArgumentParser:
             config, root, write=args.write, out_path=args.out_path
         )
     )
+
+    conn_parser = subparsers.add_parser("connections", help="Build hidden-connections (A0 bridges)")
+    conn_parser.add_argument("--top-k", type=int, default=15)
+    conn_parser.add_argument("--seed", type=int, default=7)
+    conn_parser.add_argument("--out", default="connections.json")
+    conn_parser.set_defaults(handler=lambda args, config, root: command_connections(
+        config, root, top_k=args.top_k, seed=args.seed, out=args.out))
 
     return parser
 
