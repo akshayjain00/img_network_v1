@@ -1,7 +1,7 @@
 # Hidden-Connections Validation Spike — Design Spec
 
 - **Date:** 2026-06-19
-- **Status:** Loop 3 applied (plan-ready after minor fixes); Loop 4 convergence check
+- **Status:** Loop 4 applied (cross-ref alignment); Loop 5 convergence check
 - **Project:** `img_network` (personal image knowledge-graph)
 - **Review:** manager-orchestrated maker-checker; Loop 1 = 6 checkers / 57 findings → 19 consolidated recommendations (see §12 Decision Log, §14 Review Log)
 
@@ -93,7 +93,7 @@ The maker rating their own labeled engine output is unfalsifiable self-grading. 
   attributable to params, not noise.
 
 ### 3.3 Gate A — Substance verdict (cheap; built now)
-Rate **exactly the top 15** engine cards (state threshold scaling if fewer exist), plus the
+Rate **exactly the top 15** engine cards (if fewer than 15 exist, thresholds are **not** rescaled — apply the §3.2 INCONCLUSIVE rule), plus the
 interleaved control/baseline cards. **Distinctness:** near-variant connections of one theme
 count once. Verdict:
 
@@ -193,7 +193,7 @@ download** (§8). `MetaRecord` is a `TypedDict`/dataclass so the `list[dict]` su
 for `metadata[i]` (resolving `embedding_index.json` exactly as `build_graph.py:176-184` does);
 `build_connections` does **not** consult `clip_embedding_idx`. §8 L2/L6 assert against this.
 
-**Phase 0 — normalize & reduce (REQUIRED):** L2-normalize embeddings **inside**
+**Phase 0 — normalize (REQUIRED; reduce optional):** L2-normalize embeddings **inside**
 `build_connections` (verified: `embeddings.npy` is stored *unnormalized* float32; normalization
 only happens in `build_graph._normalize_rows`). **Default:** cluster **unit-norm vectors with cosine**
 (no extra dependency, deterministic). UMAP dim-reduction (~10–50 dims, cosine) is a
@@ -284,7 +284,7 @@ Principle: decide at the **last responsible moment**.
 | Embeddings | **Keep** CLIP ViT-B/32 (must L2-normalize before clustering). ViT-L/14 via `open_clip` is a pre-committed *or* ruled-out lever, not silently "later" |
 | Objects | **Keep but demote** YOLOv8n; **defer the YOLO pass entirely for the A0 bridge-only run** (full CPU pass, not free) |
 | Graph | **Keep** NetworkX (in-memory); reuse `build_graph` primitives. No graph DB |
-| Clustering | **Default: scikit-learn** (Agglomerative/DBSCAN — pure wheels, already pulled by ultralytics' scipy/sklearn). **HDBSCAN = optional upgrade** (Cython build-from-source risk on Apple Silicon). Always after L2-norm + dim-reduction |
+| Clustering | **Default: scikit-learn** (Agglomerative/DBSCAN — pure wheels, already pulled by ultralytics' scipy/sklearn). **HDBSCAN = optional upgrade** (Cython build-from-source risk on Apple Silicon). Always after L2-norm (dim-reduction optional per §5.1) |
 | Similarity | brute-force cosine (numpy) via reused primitives. faiss/hnswlib deferred to scale |
 | Device | **Add an `mps` branch** to BOTH `_resolve_device()` copies (`extract.py:31`, `search.py:13`; order cuda → mps → cpu), or extract one shared helper — CONFIRMED (Q4) |
 | Spike UI | Static throwaway HTML (rating instrument) |
@@ -329,7 +329,8 @@ this extends an existing bar.
 | 9 | **Frontend E2E (Playwright-MCP)** | Gate B pre-condition | Before the owner judges feel: assert **zero NON-allowlisted console errors/warnings** (small allowlist: dev-mode notices, favicon/source-map 404s, third-party deprecations) via `browser_console_messages`; zero failed thumbnail requests (`browser_network_requests`); core flows via `browser_snapshot`/`browser_click` (render cards, click card, open drill-down, navigate a bridge); a11y via accessibility-tree snapshot (focusable cards, alt text) + `browser_press_key` (Tab→card, Enter/Space→activate) then assert focus moved and the drill-down opened. A defect-laden prototype fails here before contaminating "feel." Tools: `mcp__playwright__*`. |
 | 10 | **Single `verify` entrypoint** | Gate A & Gate B | `make verify` runs fail-fast: ruff check → format check → mypy → full unit+property+golden+contract+CLI suite → fast model-free smoke. `make verify-frontend` runs Playwright E2E. "Engine done" ≡ `verify` green; "Gate B passes" ≡ `verify-frontend` green + owner thumbs-up. Runs on a clean clone with no real photos. |
 
-### 8.1 Explicit required test cases (pinned in Loop 2)
+### 8.1 Explicit required test cases (pinned in Loops 2–3)
+- **L1 bridge band (BLOCKING — the A0 test named in §2, §5.4, Decision 25):** a planted cross-folder pair with cosine ∈ [0.55, 0.97) is surfaced as a `bridge` candidate; a ≥ 0.97 pair is suppressed as near-dup; a < 0.55 pair is not surfaced (positive + negative assertions).
 - **L1 degenerate path:** on an all-noise / one-giant-cluster `make_blobs` fixture, `build_connections` returns the `degenerate` flag (does **not** raise, does **not** KILL) **and** still emits ≥1 non-empty `bridge`/`recurring_object` card (cluster-independent "never empty"); a healthy fixture does **not** raise the flag (positive+negative pair).
 - **L1 EXIF-missing degradation:** on a fixture mixing records with/without `captured_at`, date-less members still get a finite **folder-only** surprise (no NaN/0-collapse) and are ranked; adding/removing a timestamp on ONE member does not change another member's surprise (proves per-file, not global).
 - **L3 golden input:** the golden is produced by `build_connections` over a **committed synthetic fixture** (`tests/fixtures/golden_input/embeddings.npy` + `metadata.jsonl` from `make_blobs(seed)`), never over `data/` or the §11 step-1 cached real embeddings; `UPDATE_GOLDENS=1` regenerates from only that fixture (keeps L10 "clean clone" true).
@@ -365,7 +366,7 @@ this extends an existing bar.
 ## 10. Risks & open questions
 
 - **Hairball / no repeat value** — the primary risk; the whole spike targets it.
-- **Degenerate clustering** — unnormalized 512-d → all-noise; mitigated by §5.1 normalize+reduce+degenerate-path.
+- **Degenerate clustering** — unnormalized 512-d → all-noise; mitigated by §5.1 normalize (+optional reduce) + degenerate-path.
 - **Label quality** — bad labels make good connections look wrong; mitigated by §5.2 decoupling + §3.1 guard.
 - **Surprise proxy gap** — folders ≠ memory; mitigated by calibration (§5.4).
 - **Embedding ceiling** — ViT-B/32 may be too coarse for surprising-yet-coherent bridges; ViT-L/14 is the first lever if substance is borderline.
@@ -399,7 +400,7 @@ this extends an existing bar.
 | 4 | Validation scale | full library / subset / ≤500 | **≤~500 images** + **min-N floor ≥~250, multi-context** | Real structure yet cheap; below floor → "inconclusive" not "kill" |
 | 5 | Success model | 1 gate / 2 gates OR / 2 gates AND / **2 gates, separate verdicts** | **Two gates, reported separately** (matrix, §3.5); n=1 = personal only | CONFIRMED (Q3): hard AND would let a clunky prototype kill a real wedge |
 | 6 | Core stack reuse | swap stack / keep | **Keep CLIP+NetworkX**, reuse `build_graph` primitives | Wedge is graph-shaped; faiss/Neo4j premature at ≤500 |
-| 7 | Clustering | k-means / HDBSCAN / Leiden-Louvain / **sklearn** | **scikit-learn default, HDBSCAN optional**, after L2-norm + dim-reduction | hdbscan Cython build risk on M2; raw 512-d collapses to noise |
+| 7 | Clustering | k-means / HDBSCAN / Leiden-Louvain / **sklearn** | **scikit-learn default, HDBSCAN optional**, after L2-norm (dim-reduction optional, §5.1) | hdbscan Cython build risk on M2; raw 512-d collapses to noise |
 | 8 | YOLO role | primary / co-equal / **demote+defer** / drop | **Demote; defer YOLO pass for A0; drop `object_cooccurrence` v1** | 80 COCO classes OOD for personal photos; CLIP carries the wedge |
 | 9 | Frontend stack | decide now / **defer** | **Defer to Gate B** | Most expensive, most reversible-if-deferred decision |
 | 10 | Gate B handoff | build ourselves / **Claude design** | **Hand `connections.json`+sanitized thumbs+concept to Claude design** | Keeps spike thin; + privacy boundary + Playwright pre-condition |
@@ -456,3 +457,7 @@ this extends an existing bar.
   bridge similarity band, the down-match→INCONCLUSIVE rule, the `surprise` formula, naive/random arm
   construction, would-reopen→Gate B, the Phase-0 cosine default, and a blocking-verification triage.
   Loop 4 confirms convergence.
+- **Loop 4 (2026-06-19)** — convergence confirmation (fix-audit + plan-readiness + fresh-eyes;
+  plan-readiness & fresh-eyes **clean**) → 0 must / 3 should, all stale cross-references left by the
+  Loop-3 edits (unpinned L1-bridge test, §3.3 rescale wording, dim-reduction REQUIRED vs optional).
+  Applied. readiness `ready_after_minor` → Loop 5 confirms closure.
