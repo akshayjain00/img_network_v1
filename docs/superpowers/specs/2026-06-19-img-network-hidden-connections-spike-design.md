@@ -1,0 +1,402 @@
+# Hidden-Connections Validation Spike — Design Spec
+
+- **Date:** 2026-06-19
+- **Status:** Loop 1 maker-checker review applied — 4 user clarifications open (see §13)
+- **Project:** `img_network` (personal image knowledge-graph)
+- **Review:** manager-orchestrated maker-checker; Loop 1 = 6 checkers / 57 findings → 19 consolidated recommendations (see §12 Decision Log, §14 Review Log)
+
+---
+
+## 1. Context
+
+The project began as an "image knowledge-graph MVP" (CLIP + YOLO + NetworkX + pyvis). A
+verified 65-agent evaluation found a **solid data layer** with mostly low/medium issues —
+nothing forces a rewrite. The owner then questioned the core idea, flow, architecture, and
+tech stack. Brainstorming resolved direction:
+
+- **Goal:** start as a *personal photo tool*, with the belief there's a *real product*
+  later — "needs a wedge and validation."
+- **Wedge:** **"see hidden connections"** — surface themes, clusters, and cross-context
+  relationships across the library you'd never find by scrolling. This is the one value
+  prop that genuinely *requires* a graph rather than a grid; validating it validates the idea.
+- **Direction:** **Option A** — reuse the data layer, build a thin hidden-connections
+  intelligence + exploration layer, **validate cheaply before investing more.**
+- **Validation data:** the owner's real photos, **≤ ~500 images**, with a **minimum-N /
+  diversity floor**: ≥ ~250 images spanning multiple time periods/contexts. Below the floor,
+  or for a very homogeneous set, a negative result is **"inconclusive," not "kill."**
+
+### Competitive reality (why "connections", not "search")
+Google/Apple Photos already give free semantic search, face grouping, auto-albums. immich
+(104k★) / photoprism (40k★) already do self-hosted private photo management with CLIP search.
+"Search/organize privately" is solved and crowded. The white space none occupy is treating
+the library as a **connected graph**. **Note (logical):** the graph-vs-grid superiority is
+first genuinely tested in Gate B (exploration), not Gate A (substance-as-list); §11 adds an
+early cheap static-graph sanity image to probe the hairball risk sooner.
+
+### The risk this spike exists to expose
+"Hidden connections" graph-viz has a notorious failure mode: the **hairball** — impressive
+once, useless after. The thesis depends on **repeat** value. The whole spike targets this.
+
+---
+
+## 2. Goal of the spike
+
+Answer, on the owner's real ~500 photos:
+
+> **Does a hidden-connections view surface something genuinely valuable to come back for,
+> AND does exploring it feel good?**
+
+This is a **validation** spike, not a product build. Deliverable = a **verdict** (+ the
+reusable, verified `connections` engine if the verdict is positive). **Effort tripwire:**
+a pre-committed time budget (see §13 Q4); if exceeded before a verdict, stop and reassess
+rather than polish.
+
+---
+
+## 3. Success criteria (the validation contract)
+
+Fixed **now**, before building, so the kill decision stays honest.
+
+### 3.1 What counts as a "hidden connection"
+
+| Tier | Example | Counts? |
+|---|---|---|
+| **Obvious** | Burst shots, same album, same day, near-duplicates | ❌ No |
+| **Hidden & valuable** | A recurring subject across different folders (+ months, if timestamps available); an auto-found theme you never labeled; a *bridge* linking two parts of the library thought unrelated | ✅ Yes |
+| **Wrong / noise** | Coincidental or meaningless links | ❌ **Counts against** (now load-bearing — see 3.3) |
+
+A connection rated "wrong" **solely because of a bad text label** is a *labeling defect*, not
+a substance failure → routes to **tune-once**, never KILL (labels are decoupled — see §5.2).
+
+### 3.2 Blinded, control-anchored rating (debiased)
+The maker rating their own labeled engine output is unfalsifiable self-grading. Instead:
+
+- **Three arms**, interleaved & shuffled, **thumbnail-only** (label/rationale/score/type/id/
+  metrics stripped; anonymized stable ids):
+  1. **Engine** — real `connections` output.
+  2. **Naive baseline** — top cosine groups + suppression, **no** HDBSCAN, **no**
+     surprise×coherence ranking (reuse `build_graph.build_similarity_edges`).
+  3. **Random control** — random cross-folder groups of matched size.
+- Owner rates each card *obvious / valuable / wrong* and locks ratings **before** arm labels
+  are revealed. A rating-log CSV (`anonymized_card_id, arm, rating, timestamp`) is committed.
+- **Tune-once** re-rates on a freshly re-shuffled/re-blinded set (same seed) so the delta is
+  attributable to params, not noise.
+
+### 3.3 Gate A — Substance verdict (cheap; built now)
+Rate **exactly the top 15** engine cards (state threshold scaling if fewer exist), plus the
+interleaved control/baseline cards. **Distinctness:** near-variant connections of one theme
+count once. Verdict:
+
+- **KILL** if `< 2` distinct valuable, **or** the engine arm does **not** beat the random
+  control by the pre-registered margin, **or** does not beat the naive baseline → no feel
+  can save garbage; stop, rethink the wedge.
+- **TUNE-ONCE** if `2` valuable, or `> 5` wrong of 15, or borderline-vs-control → recalibrate
+  once, re-rate.
+- **PASS** iff `≥ 3` DISTINCT valuable **AND** `≤ 5` wrong of 15 **AND** beats control+baseline.
+
+### 3.4 Gate B — Feel verdict (only if Gate A passes; Claude design — §7)
+Owner judges whether exploration is **good, smooth, intuitive** — on the *connection→drill-down
+concept*, not the throwaway prototype's polish. Judged with engine **and** blinded-baseline
+connections in the identical UI, so "feel" measures UX, not pre-endorsed content. Gated behind
+the Playwright-MCP pre-condition (§8 layer 9). **"would-reopen"** is an explicit rated axis
+here (and at the end of Gate A): *"would you open this again next week?"* — required for pass.
+
+### 3.5 Overall verdict — TWO independent results (not a hard AND) — *pending §13 Q3*
+Report Gate A and Gate B separately with a decision matrix:
+
+| Gate A (substance) | Gate B (feel) | Decision |
+|---|---|---|
+| Pass | Pass | **Invest** — harden data layer, expand scope, think product |
+| Pass | Fail | **Wedge real, iterate UX** (NOT kill) |
+| Fail | — | **KILL** regardless of feel |
+
+A hard AND is reserved only if the owner believes an unexplorable-but-valuable graph is
+worthless (§13 Q3). **Scope of an n=1 positive:** authorizes continued *personal-tool* work;
+a *product* claim requires external raters (§13 Q3).
+
+---
+
+## 4. Scope
+
+### 4.1 Data the engine actually has (verified against code) — *EXIF decision pending §13 Q1*
+The reused `metadata.jsonl` rows (`extract.py:260-269`) contain: `schema_version, image_id,
+filename, relative_path, width, height, clip_embedding_idx, objects`. There is **NO capture
+timestamp**, and `src/` does **zero EXIF reads**. Therefore time-based connections
+("across N months") and same-day/burst suppression have **no data source as-is**.
+
+**Chosen path (RECOMMENDED, pending Q1): (a) add EXIF.** Add a ~15-line EXIF `DateTimeOriginal`
+read (`PIL Image.getexif`) with filesystem-mtime fallback, persist `captured_at`, re-run
+extract. The engine must handle `null`/missing dates gracefully (screenshots/exports have
+none). **Fallback path (b):** drop `time_span_days` / "across N months" / same-day suppression
+from v1 and define **surprise on folder separation only** (`relative_path` is real). The §5
+sample and examples reflect path (a); they switch to folder-only if Q1 selects (b).
+
+### 4.2 Reuse (existing data layer — do not rebuild)
+`src/ingest.py`, `src/extract*.py` (CLIP + YOLO), `embeddings.npy`/`metadata.jsonl`,
+`src/state.py`, `src/schemas.py`, `src/io_utils.py`, **and `src/build_graph.py`** — the engine
+**calls** `build_similarity_edges()` (`build_graph.py:43`) and `build_cooccur_edges()`
+(`build_graph.py:89`, both pure, config-tuned) instead of reimplementing cosine-kNN /
+co-occurrence. The genuinely-new code shrinks to **normalize + cluster + label + suppress + rank**.
+
+### 4.3 Build now (Gate A) & non-goals
+Build: the `connections` engine (§5) + a static-HTML **rating instrument** (§5.4).
+**Non-goals:** the other ~47 evaluation findings; the production frontend / graph-rendering
+stack; vector index (faiss/hnswlib); graph DB (Neo4j); multi-user/auth/deploy; `object_cooccurrence`
+as a v1 connection type (dropped — see §5.3).
+
+### 4.4 Privacy boundary
+All embedding/clustering/labeling is **fully local** (CLIP text-probe uses the local model;
+no network egress). For the Gate B Claude-design handoff, prefer a **non-sensitive sample
+subset or blurred thumbnails** over real personal faces/homes/locations (§7).
+
+---
+
+## 5. Architecture & data flow
+
+```
+ [ WE BUILD NOW — Gate A ]                         [ CLAUDE DESIGN — Gate B, later ]
+ reuse data layer (incl. build_graph primitives)   exploration UI / UX
+   photos → extract (CLIP emb + YOLO objects)        LLD + interactive prototype
+        │   + (pending Q1) EXIF captured_at          (design-an-interface / prototype /
+        ▼   + thumbnail generation (§9)               ui-ux-pro-max)  ── Playwright E2E gate
+ connections engine ── connections.json ──►  judged for feel (good/smooth/intuitive)
+   (embeddings, metadata) → list[Connection]
+        │
+        ▼
+ blinded 3-arm rating instrument → owner rating pass (substance, §3.2–3.3)
+```
+
+### 5.1 The `connections` engine (the new deep module)
+Clean, **model-free** interface — the deliberate fix for the evaluation's biggest lesson
+(the untestable 260-line `extract` monolith):
+
+```
+build_connections(embeddings: ndarray[N,512],
+                  metadata: list[MetaRecord],
+                  params: ConnectionParams) -> list[Connection]
+```
+
+Takes embeddings + metadata (not images) → **testable with synthetic embeddings, no GPU/model
+download** (§8). `MetaRecord` is a `TypedDict`/dataclass so the `list[dict]` surface is type-checkable.
+
+**Phase 0 — normalize & reduce (REQUIRED):** L2-normalize embeddings **inside**
+`build_connections` (verified: `embeddings.npy` is stored *unnormalized* float32; normalization
+only happens in `build_graph._normalize_rows`). Reduce to ~10–50 dims via **UMAP (cosine
+metric)** before density clustering, *or* cluster unit-norm vectors with cosine — state which
+in code. Raw 512-d Euclidean clustering is magnitude-dominated and curse-of-dimensionality-prone.
+
+**Phase 1 — cluster:** density clustering with `min_cluster_size` **scaled with N** (not
+hardcoded 5). **Degenerate-case path:** if 0 clusters, noise-fraction > 85%, or one cluster
+holds > X% of images → **ENGINE/param failure → tune-once, NOT thesis KILL**; and
+`recurring_object`/`bridge` detectors run **independently of clustering** so the card view is
+never empty. §11 reports cluster count + noise-fraction at `min_cluster_size ∈ {3,5,8}`.
+
+### 5.2 Label (decoupled from the verdict)
+Auto-label clusters from representative images + dominant YOLO classes (note: YOLOv8n's 80 COCO
+classes are out-of-distribution for much personal content — food, documents, screenshots,
+landscapes) and/or per-cluster CLIP text-probe against a **named candidate vocabulary** (source
++ approx size specified in code). The rating UI shows **member thumbnails prominently**; the
+text label is a **secondary hint only**, so a connection is rate-able by members alone (§3.1 guard).
+
+### 5.3 Connection types — sequenced A0 → A1
+| Type | Meaning | Phase |
+|---|---|---|
+| `bridge` | Two images/sub-clusters with high CLIP similarity but different context — the "didn't realize these related" moment (the purest wedge) | **A0** |
+| `theme_cluster` | A cluster forming an unlabeled theme | A1 |
+| `recurring_object` | Same YOLO class recurring across different folders (+ time if available) | A1 |
+| ~~`object_cooccurrence`~~ | **Dropped from v1** (weak signal at this scale) | — |
+
+**A0 (bridge-only)** is built and rated first; **KILL if even the purest signal fails.** A1
+adds the rest only if A0 survives.
+
+### 5.4 Phases 4–5: suppression & ranking (operationalized)
+- **Near-duplicate (phase 4):** perceptual-hash Hamming ≤ threshold **OR** CLIP cosine ≥ 0.97
+  within same folder/time-window. (`state.py:38` sha256 only catches byte-identical — insufficient.)
+  Suppress near-dup / same-day / same-album pairs.
+- **`coherence(C)`** = mean pairwise cosine among members (on L2-normalized embeddings),
+  normalized to [0,1].
+- **`surprise(C)`** = normalized spread across distinct source folders (+ time-buckets if
+  `captured_at` exists), e.g. `1 − 1/n_distinct_folders` or normalized folder-entropy.
+- **`score`** = `coherence × surprise` (product → must be **both** tight **and** spread);
+  exact operator (product vs z-scored weighted sum) is a **calibration knob** (tune-once).
+- **Proxy gap (documented):** engine "surprise" = novelty-vs-folders; human "surprising" =
+  novelty-vs-memory. The calibration pass aligns them.
+
+### 5.5 Data contract — `connections.json` (the handoff seam)
+Defined as dataclasses (`Connection` + `Evidence` + `Metrics`, mirroring `schemas.py`
+`SCHEMA_VERSION`), with `to_dict()`. Cards/`connections.json` reference **web-safe thumbnails**
+(`viz/thumbs/…`), not full-res originals.
+
+```jsonc
+{
+  "schema_version": "1.0",
+  "generated_at": "<iso>",
+  "params": { "seed": 7, "min_cluster_size": "auto(N)", "top_k": 15, "...": "..." },
+  "connections": [
+    {
+      "id": "conn_0001", "type": "bridge",
+      "label": "(secondary hint)", "member_image_ids": ["img_a","img_b"],
+      "representative_image_ids": ["img_a","img_b"],
+      "thumbnail_paths": ["viz/thumbs/img_a.jpg","viz/thumbs/img_b.jpg"],
+      "score": 0.82, "captured_at_span_days": 92,
+      "evidence": { "rationale": "...", "metrics": { "coherence": 0.71, "surprise": 0.9, "n_folders": 3 } }
+    }
+  ]
+}
+```
+
+### 5.6 Gate A renderer = rating instrument, not interaction prototype
+Deliberately plain: blinded thumbnails in a neutral grid + at most a plain anchor to a
+per-connection image grid. **No** JS interaction design or styling — that is Gate B's job.
+Prevents judging *feel* during the *substance* pass.
+
+---
+
+## 6. Tech stack decisions
+
+Principle: decide at the **last responsible moment**.
+
+| Layer | Decision |
+|---|---|
+| Language | **Keep** Python |
+| Embeddings | **Keep** CLIP ViT-B/32 (must L2-normalize before clustering). ViT-L/14 via `open_clip` is a pre-committed *or* ruled-out lever, not silently "later" |
+| Objects | **Keep but demote** YOLOv8n; **defer the YOLO pass entirely for the A0 bridge-only run** (full CPU pass, not free) |
+| Graph | **Keep** NetworkX (in-memory); reuse `build_graph` primitives. No graph DB |
+| Clustering | **Default: scikit-learn** (Agglomerative/DBSCAN — pure wheels, already pulled by ultralytics' scipy/sklearn). **HDBSCAN = optional upgrade** (Cython build-from-source risk on Apple Silicon). Always after L2-norm + dim-reduction |
+| Similarity | brute-force cosine (numpy) via reused primitives. faiss/hnswlib deferred to scale |
+| Device | Add an **`mps`** branch to `_resolve_device()` (currently cuda-or-cpu only; M2 GPU idle) — *pending §13 Q4* |
+| Spike UI | Static throwaway HTML (rating instrument) |
+| Production frontend | **Deferred** to Gate B / Claude design |
+
+---
+
+## 7. Claude design handoff (Gate B)
+
+- **When:** only after Gate A passes.
+- **Handed over:** `connections.json` + **sanitized/blurred** sample thumbnails (privacy, §4.4)
+  + the validated card→drill-down concept.
+- **Tools:** `design-an-interface`, `prototype`, `ui-ux-pro-max` (optionally Figma/DesignSync).
+- **Pre-condition before the owner judges feel:** the Playwright-MCP E2E gate (§8 layer 9) must
+  be green (zero console errors/warnings, thumbnails load, core flows work, basic a11y).
+- **Decided then:** frontend framework + graph-rendering library (Cytoscape.js / react-force-graph
+  / sigma.js), visual language, interaction model.
+
+---
+
+## 8. Verification (first-class — the spike's verdict must be trustworthy)
+
+Because the deliverable is a **decision**, engine correctness *and* rating honesty are equally
+load-bearing. Layers 1–7 are the **Gate-A automated/static gate** (model-free engine, verified
+entirely with synthetic embeddings — no GPU); layer 8 debiases the human rating; layer 9 is the
+**Gate-B frontend gate**; layer 10 is the single `verify` entrypoint. Fixtures live under
+`tests/fixtures` + `tests/golden` (NOT `data/`, which is gitignored). **Pin** `pytest`,
+`hypothesis`, `ruff`, `mypy` (none currently in `requirements.txt`); resolve `numpy<2` in a
+fresh env first (§9). The repo already uses stdlib `unittest` with synthetic numpy fixtures, so
+this extends an existing bar.
+
+| # | Layer | Gate | What / How / Tools |
+|---|---|---|---|
+| 1 | **Unit (synthetic embeddings)** | Gate A (blocking) | Each type/phase asserted on hand-built embeddings: `theme_cluster` recovers K planted blobs (noise → label −1); `bridge` surfaces an engineered cross-cluster high-cosine pair; `recurring_object` detects a planted class across folders/days with exact metrics; suppression removes planted near-dup/same-day pairs (negative assertion) while a genuine cross-context pair survives (over-suppression guard); ranking yields an exact permutation. `make_blobs(seed)`; assert via `adjusted_rand_score ≥ 0.95`; every test ≥1 positive **and** ≥1 negative assertion; a mutation sanity-check (flip comparator / disable suppression → suite goes red) proves teeth. |
+| 2 | **Property-based** | Gate A (blocking) | Invariants: every member/representative id exists in input; representatives ⊆ members; score ∈ [0,1]; ≥2 members; len ≤ top_k; input row-order permutation doesn't change the connection SET; suppression idempotent. Hypothesis, fixed seed (derandomized in CI). |
+| 3 | **Determinism + golden snapshot** | Gate A (blocking) + tune-once guard | Two runs on identical input → byte-identical lists. Committed `tests/golden/connections.golden.json` matches after normalization (strip `generated_at`, round floats 4dp, canonicalize keys — `io_utils.atomic_write_json` uses `sort_keys=False`). Single `seed` threaded through clusterer/UMAP/`RandomState`; total-order sort `(-score, id)`. `UPDATE_GOLDENS=1` refresh with human-reviewed-diff policy. |
+| 4 | **Contract / schema** | Gate A handoff (blocking) | Every connection conforms to `schema_version 1.0`: required fields/types, `score ∈ [0,1]`, representatives ⊆ members. A `validate` path for `connections.json` analogous to `main.command_validate`. Dataclasses or `jsonschema`. |
+| 5 | **Static analysis / lint / types** | Gate A (blocking) | `pyproject.toml`: `ruff` (lint + isort), `ruff format --check` (or black), `mypy --strict`/pyright scoped to `src/connections*` + tests. `TypedDict`/dataclass for the metadata record so `list[dict]` is checkable. (Repo is fully annotated but has zero lint/type config.) |
+| 6 | **CLI-first** | Gate A — before any HTML/frontend (blocking) | `python main.py connections [--top-k N] [--seed S] [--out connections.json]` built + verified **before** the HTML renderer and **before** any Gate B frontend (new argparse subparser mirroring `main.py:280+`). `tests/test_connections_cli.py`: exit 0 on fixture, exit ≠0 on missing `embeddings.npy`, valid JSON written, `--help` works. HTML consumes this file, never engine internals. |
+| 7 | **Smoke (fast model-free + optional slow)** | Gate A fast=blocking; full=manual | (1) FAST: model-free engine smoke on ~30 synthetic records → non-empty valid `connections.json` in <1s with **no torch import**. (2) OPTIONAL: end-to-end extraction smoke on 3–5 tiny committed images (env-gated, skipped by default). Plus a pre-flight that logs scanned-vs-on-disk count by extension and **fails loudly** if many files are unrecognized (catches the silent HEIC drop at `state.py:52`). |
+| 8 | **Baseline/control (debias the human verdict)** | Gate A substance verdict (blocking the verdict) | The blinded 3-arm rating of §3.2–3.3 (engine vs naive-similarity vs random), thumbnail-only, control-relative pass rule, committed CSV log; Gate-0 raw-signal eyeball (top ~30 cross-folder cosine pairs) **before** the engine is even built. Reuse `build_graph.build_similarity_edges` for the naive arm. |
+| 9 | **Frontend E2E (Playwright-MCP)** | Gate B pre-condition | Before the owner judges feel: assert **zero console errors AND warnings** (`browser_console_messages`), zero failed thumbnail requests (`browser_network_requests`), core flows via `browser_snapshot`/`browser_click` (render cards, click card, open drill-down, navigate a bridge), basic a11y (focusable cards, visible focus, alt text, keyboard activation). A defect-laden prototype fails here before contaminating "feel." Tools: `mcp__playwright__*`. |
+| 10 | **Single `verify` entrypoint** | Gate A & Gate B | `make verify` runs fail-fast: ruff check → format check → mypy → full unit+property+golden+contract+CLI suite → fast model-free smoke. `make verify-frontend` runs Playwright E2E. "Engine done" ≡ `verify` green; "Gate B passes" ≡ `verify-frontend` green + owner thumbs-up. Runs on a clean clone with no real photos. |
+
+---
+
+## 9. Environment & "make-it-run" (only what blocks the spike)
+
+- **Fresh env:** create a new venv/conda env (do **not** install into system python, which
+  carries numpy 2.0.2). Resolve `numpy<2` + torch + clusterer in one lockstep install. `hdbscan`
+  is a Cython build-from-source risk on Apple Silicon → scikit-learn is the default clusterer.
+- **EXIF read** (pending §13 Q1, path a): add `captured_at` via `Image.getexif` + mtime fallback.
+- **Thumbnails:** generate web-safe 256px thumbnails into `viz/thumbs/`; cards + `connections.json`
+  reference those (verified: `build_graph.py:140` points `thumbnail_path` at full-res originals).
+- **HEIC** (pending §13 Q1): add `pillow-heif` + `.heic/.heif` to formats, OR convert-to-JPEG on
+  ingest, OR explicitly scope HEIC out — decided by the photo-set answer.
+- **Pre-flight format guard:** fail loudly if a large fraction of the directory is unrecognized.
+- **Device/MPS** (pending §13 Q4): add `mps` branch to `_resolve_device()` or accept CPU with a
+  stated wall-clock estimate.
+- **Cold-run reality:** §11 step 1 is *from-scratch* (model download ~600MB CLIP + YOLO + embed
+  all ~500), not "reuse" — zero artifacts exist on disk. Embeddings computed once, cached.
+- The non-atomic-write issue is **accepted** (not fixed) for the spike — a ≤500-image re-run is cheap.
+
+---
+
+## 10. Risks & open questions
+
+- **Hairball / no repeat value** — the primary risk; the whole spike targets it.
+- **Degenerate clustering** — unnormalized 512-d → all-noise; mitigated by §5.1 normalize+reduce+degenerate-path.
+- **Label quality** — bad labels make good connections look wrong; mitigated by §5.2 decoupling + §3.1 guard.
+- **Surprise proxy gap** — folders ≠ memory; mitigated by calibration (§5.4).
+- **Embedding ceiling** — ViT-B/32 may be too coarse for surprising-yet-coherent bridges; ViT-L/14 is the first lever if substance is borderline.
+- **n=1 validity** — a positive verdict authorizes personal-tool work only; product needs external raters (§13 Q3).
+
+---
+
+## 11. Validation procedure (how the verdict is produced)
+
+0. **Gate-0 raw-signal eyeball:** render the top ~30 cross-folder cosine pairs (no engine yet);
+   if even raw signal is meaningless, stop before building.
+1. **Cold-run extraction:** download models, embed all ~500 photos (+ EXIF/thumbnails per §9);
+   cache `embeddings.npy`/`metadata.jsonl`.
+2. **Run `connections` engine (A0 bridge-only first)** → `connections.json` (top 15). Run `verify` (§8).
+3. **Sensitivity check:** report cluster count + noise-fraction at `min_cluster_size ∈ {3,5,8}`.
+4. **Build the blinded 3-arm rating instrument**; owner rates *obvious/valuable/wrong* +
+   would-reopen; ratings locked before arms revealed; CSV committed.
+5. **Apply Gate A logic (KILL / tune-once / pass).** If A0 passes → build A1, re-rate.
+6. **If Gate A passes → Claude design prototype → run Playwright E2E gate (§8 L9) → owner judges feel (Gate B).**
+7. **Combine via the §3.5 decision matrix** → invest / iterate-UX / kill.
+
+---
+
+## 12. Decision Log
+
+| # | Decision | Options considered | Choice | Rationale |
+|---|---|---|---|---|
+| 1 | Overall direction | Proceed as-is / rebuild / pivot | **Option A** — reuse data layer, build+validate wedge cheaply | 65-agent eval: solid data layer, only low/med issues; cheapest go/no-go |
+| 2 | Product framing | Pure personal / SaaS now / personal→product | **Personal tool, product north-star** | Lets validation start n=1; tension: n=1 can't validate product claim (→ Q3) |
+| 3 | The wedge | better search / auto-albums / face-group / **hidden connections** | **"See hidden connections"** | Only option that *requires* a graph; the white space competitors miss |
+| 4 | Validation scale | full library / subset / ≤500 | **≤~500 images** + **min-N floor ≥~250, multi-context** | Real structure yet cheap; below floor → "inconclusive" not "kill" |
+| 5 | Success model | 1 gate / 2 gates OR / 2 gates AND / **2 gates, separate verdicts** | **Two gates, reported separately** (matrix, §3.5) | Hard AND lets a clunky prototype kill a real wedge — *pending Q3* |
+| 6 | Core stack reuse | swap stack / keep | **Keep CLIP+NetworkX**, reuse `build_graph` primitives | Wedge is graph-shaped; faiss/Neo4j premature at ≤500 |
+| 7 | Clustering | k-means / HDBSCAN / Leiden-Louvain / **sklearn** | **scikit-learn default, HDBSCAN optional**, after L2-norm + dim-reduction | hdbscan Cython build risk on M2; raw 512-d collapses to noise |
+| 8 | YOLO role | primary / co-equal / **demote+defer** / drop | **Demote; defer YOLO pass for A0; drop `object_cooccurrence` v1** | 80 COCO classes OOD for personal photos; CLIP carries the wedge |
+| 9 | Frontend stack | decide now / **defer** | **Defer to Gate B** | Most expensive, most reversible-if-deferred decision |
+| 10 | Gate B handoff | build ourselves / **Claude design** | **Hand `connections.json`+sanitized thumbs+concept to Claude design** | Keeps spike thin; + privacy boundary + Playwright pre-condition |
+| 11 | **Capture timestamp** | assume exists / **add EXIF** / folder-only | **Add EXIF `captured_at` (recommended)** — *pending Q1* | Verified: no date field, zero EXIF reads → "across N months" uncomputable as-is |
+| 12 | **Rating method** | labeled self-rate / **blinded + control arms** | **Blinded, control-anchored** — *pending Q2* | Engine optimized on the same features that define success; n=1 confirmation bias |
+| 13 | **Gate A sequencing** | all 4 types up-front / **A0(bridge)→A1**, Gate-0 eyeball | **Sequence A0→A1; drop cooccurrence; Gate-0 first** | Cheapest highest-signal test first; reuse primitives |
+| 14 | **Verification** | 3 prose bullets / **multi-layer plan + `verify`** | **First-class §8 (10 layers)** | User wants verification core; verdict consumed from untested engine output |
+
+---
+
+## 13. Open clarifications (user-only decisions — blocking some §3–§9 items)
+
+1. **Photo format & EXIF provenance?** Originals w/ EXIF + mostly JPEG / iPhone HEIC originals
+   w/ EXIF (add `pillow-heif`) / copies-exports-screenshots w/ stripped metadata (folder-only
+   surprise) / mixed (run a pre-flight count first). → drives §4.1, §9.
+2. **Willing to rate BLINDED** (thumbnail-only, shuffled, mixed with random+naive decoys, ratings
+   locked before reveal)? Yes / partial (blind, no control) / no (keep labeled, accept weak n=1
+   verdict). → drives §3.2, §8 L8.
+3. **Verdict logic & n=1 scope:** separate verdicts (substance-pass+feel-fail → iterate UX) **and**
+   n=1 authorizes personal work only / keep hard AND + treat n=1 as sufficient / separate verdicts
+   **and** commit to 2–4 external raters before product investment. → drives §3.5.
+4. **M2 MPS + time budget:** add MPS branch (cap ~half day) / add MPS (cap ~1 day, one tune cycle)
+   / accept CPU, cap ~half day, drop to sklearn if install stalls. → drives §6, §9, §2 tripwire.
+
+---
+
+## 14. Review log
+
+- **Loop 1 (2026-06-19)** — manager-orchestrated maker-checker. 6 critical checkers (blind_spots 12,
+  resource 7, logic 10, verification 14, methodology 7, scope 7 = 57 findings) → manager consolidated
+  to 19 recommendations (7 must / 10 should / 2 nice), 14 decision-log entries, a 10-layer verification
+  plan, 4 user clarifications. All technical premises verified against code. `converged: false` — broad
+  multi-lens review hit diminishing returns; remaining work is user-input + a targeted re-review of the
+  revised §3/§5/§8.
