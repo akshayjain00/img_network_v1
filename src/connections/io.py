@@ -14,11 +14,23 @@ def load_aligned(data_dir: Path) -> tuple[np.ndarray, list[MetaRecord]]:
     index = json.loads((data_dir / "embedding_index.json").read_text())
     metadata: list[MetaRecord] = []
     rows_aligned = []
-    for line in (data_dir / "metadata.jsonl").read_text().splitlines():
+    for line_no, line in enumerate((data_dir / "metadata.jsonl").read_text().splitlines(), start=1):
         if not line.strip():
             continue
         row = json.loads(line)
+        if "image_id" not in row:
+            raise ValueError(f"metadata.jsonl line {line_no}: row missing 'image_id': {row!r}")
         iid = row["image_id"]
+        if iid not in index:
+            raise ValueError(
+                f"image_id {iid!r} from metadata.jsonl is missing from embedding_index.json"
+            )
+        emb_idx = index[iid]
+        if not isinstance(emb_idx, int) or emb_idx < 0 or emb_idx >= len(embeddings):
+            raise ValueError(
+                f"embedding_index[{iid!r}] = {emb_idx} is out of range for "
+                f"embeddings of length {len(embeddings)}"
+            )
         metadata.append(
             MetaRecord(
                 image_id=iid,
@@ -26,7 +38,7 @@ def load_aligned(data_dir: Path) -> tuple[np.ndarray, list[MetaRecord]]:
                 captured_at=row.get("captured_at"),
             )
         )
-        rows_aligned.append(embeddings[index[iid]])
+        rows_aligned.append(embeddings[emb_idx])
     return np.asarray(rows_aligned, dtype=np.float32), metadata
 
 

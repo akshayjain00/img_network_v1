@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from src.connections.engine import build_connections
 from src.connections.io import load_aligned, write_connections_json
@@ -46,3 +47,27 @@ def test_write_connections_json_deterministic(tmp_path):
     write_connections_json(res, tmp_path / "c1.json", params=ConnectionParams(), generated_at="T")
     write_connections_json(res, tmp_path / "c2.json", params=ConnectionParams(), generated_at="T")
     assert (tmp_path / "c1.json").read_bytes() == (tmp_path / "c2.json").read_bytes()
+
+
+def _write(tmp: Path, rows, index):
+    np.save(tmp / "embeddings.npy", np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32))
+    (tmp / "metadata.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    (tmp / "embedding_index.json").write_text(json.dumps(index))
+
+
+def test_load_aligned_missing_image_id_in_index_raises_descriptive(tmp_path):
+    _write(tmp_path, [{"image_id": "a", "relative_path": "A/a.jpg"}], {"b": 0})
+    with pytest.raises(ValueError, match="embedding_index"):
+        load_aligned(tmp_path)
+
+
+def test_load_aligned_index_out_of_range_raises_descriptive(tmp_path):
+    _write(tmp_path, [{"image_id": "a", "relative_path": "A/a.jpg"}], {"a": 99})
+    with pytest.raises(ValueError, match="out of range"):
+        load_aligned(tmp_path)
+
+
+def test_load_aligned_row_missing_image_id_raises_descriptive(tmp_path):
+    _write(tmp_path, [{"relative_path": "A/a.jpg"}], {"a": 0})
+    with pytest.raises(ValueError, match="image_id"):
+        load_aligned(tmp_path)
