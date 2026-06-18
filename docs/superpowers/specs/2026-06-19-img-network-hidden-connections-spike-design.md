@@ -38,6 +38,19 @@ early cheap static-graph sanity image to probe the hairball risk sooner.
 "Hidden connections" graph-viz has a notorious failure mode: the **hairball** — impressive
 once, useless after. The thesis depends on **repeat** value. The whole spike targets this.
 
+### External skills & OSS inspiration consulted (audit trail)
+- **Matt Pocock engineering skills** (github.com/mattpocock/skills): applied `codebase-design` (deep-module
+  vocabulary — interface/seam/depth/leverage/locality) and `improve-codebase-architecture` (deepening lens)
+  to the evaluation and to shaping the model-free `connections` seam (§5.1). `domain-modeling`, `tdd`,
+  `diagnosing-bugs` reviewed; not separately applied.
+- **Wider OSS search (core-idea inspiration):** immich (104k★) & photoprism (40k★) — private photo management
+  *with* CLIP search (competitive framing); jina clip-as-service (13k★) + rom1504/clip-retrieval (2.8k★) — the
+  embed+KNN core; towhee (3.4k★) — image-embedding pipelines; datachain (2.8k★) — typed/versioned datasets over
+  unstructured data. **Borrowed:** vector-index (faiss/hnswlib) pattern deferred to scale (§6); datachain's
+  versioned-dataset discipline informs the resume/atomicity stance (§9). **Not found elsewhere — our
+  differentiator:** an explicit object/scene **co-occurrence + bridge graph** (the "hidden connections" wedge);
+  none of the above build that.
+
 ---
 
 ## 2. Goal of the spike
@@ -90,8 +103,8 @@ The maker rating their own labeled engine output is unfalsifiable self-grading. 
     **inconclusive** (do NOT rescale the N=15 thresholds, which are pre-registered).
 - Owner rates each card *obvious / valuable / wrong* and locks ratings **before** arm labels
   are revealed. A rating-log CSV (`anonymized_card_id, arm, rating, timestamp`) is committed.
-- **Tune-once** re-rates on a freshly re-shuffled/re-blinded set (same seed) so the delta is
-  attributable to params, not noise.
+- **Tune-once** re-rates on a re-shuffled/re-blinded set under a **new persisted seed** (recorded in
+  the rating-log header) so the delta is attributable to params, not card order.
 
 ### 3.3 Gate A — Substance verdict (cheap; built now)
 Rate **exactly the top 15** engine cards (if fewer than 15 exist, thresholds are **not** rescaled — apply the §3.2 INCONCLUSIVE rule), plus the
@@ -201,12 +214,18 @@ only happens in `build_graph._normalize_rows`). **Default:** cluster **unit-norm
 **pre-committed-or-ruled-out lever** (like ViT-L/14); if used, pin it in §9 and flag its numba/llvmlite
 build + determinism risk. Raw 512-d Euclidean clustering is magnitude-dominated and curse-of-dimensionality-prone.
 
-**Phase 1 — cluster:** density clustering with `min_cluster_size = max(3, round(0.01·N))`
+**Phase 1 — cluster (A1):** density clustering with `min_cluster_size = max(3, round(0.01·N))`
 (not hardcoded 5). **Degenerate-case path:** if 0 clusters, noise-fraction > 85%, or one cluster
 holds > **50%** of images → **ENGINE/param failure → tune-once, NOT thesis KILL** (returns a
 `degenerate` status flag, never raises); and
 `recurring_object`/`bridge` detectors run **independently of clustering** so the card view is
 never empty. §11 reports cluster count + noise-fraction at `min_cluster_size ∈ {3,5,8}`.
+
+**A0 scope note (binds the plan):** clustering, the `degenerate` flag, and the "never-empty" guarantee
+bind at **A1**. At **A0 (bridge-only)** there is no clustering and no fallback type yet, so an empty
+bridge set yields a distinct **`no_bridges`** status (a tune-once signal — e.g. lower `T_low`), NOT
+`degenerate`. Accordingly the §8.1 **L1-degenerate** test is an **A1** test (deferred); A0's blocking
+test is **L1-bridge**.
 
 ### 5.2 Label (decoupled from the verdict)
 Auto-label clusters from representative images + dominant YOLO classes (note: YOLOv8n's 80 COCO
@@ -247,26 +266,30 @@ adds the rest only if A0 survives.
 
 ### 5.5 Data contract — `connections.json` (the handoff seam)
 Defined as dataclasses (`Connection` + `Evidence` + `Metrics`, mirroring `schemas.py`
-`SCHEMA_VERSION`), with `to_dict()`. Cards/`connections.json` reference **web-safe thumbnails**
-(`viz/thumbs/…`), not full-res originals.
+`SCHEMA_VERSION`), with `to_dict()`. `score = coherence × surprise` (0.71 × 0.9 = 0.64).
+**`thumbnail_paths` is added in Phase A-data** (when thumbnails are generated, §9); the **A0**
+`connections.json` omits it and the rating cards derive `viz/thumbs/<id>.jpg` by convention.
+`captured_at_span_days` lives **under `evidence.metrics`** (it is `null` when no member has a date).
 
 ```jsonc
 {
   "schema_version": "1.0",
   "generated_at": "<iso>",
-  "params": { "seed": 7, "min_cluster_size": "auto(N)", "top_k": 15, "...": "..." },
+  "status": "ok",
+  "params": { "seed": 7, "top_k": 15, "bridge_low": 0.55, "near_dup": 0.97 },
   "connections": [
     {
       "id": "conn_0001", "type": "bridge",
       "label": "(secondary hint)", "member_image_ids": ["img_a","img_b"],
       "representative_image_ids": ["img_a","img_b"],
-      "thumbnail_paths": ["viz/thumbs/img_a.jpg","viz/thumbs/img_b.jpg"],
-      "score": 0.82, "captured_at_span_days": 92,
-      "evidence": { "rationale": "...", "metrics": { "coherence": 0.71, "surprise": 0.9, "n_folders": 3 } }
+      "score": 0.64,
+      "evidence": { "rationale": "...",
+        "metrics": { "coherence": 0.71, "surprise": 0.9, "n_folders": 3, "captured_at_span_days": 92 } }
     }
   ]
 }
 ```
+(Phase A-data adds `thumbnail_paths` per connection alongside the generated thumbnails.)
 
 ### 5.6 Gate A renderer = rating instrument, not interaction prototype
 Deliberately plain: blinded thumbnails in a neutral grid + at most a plain anchor to a
@@ -321,7 +344,7 @@ this extends an existing bar.
 |---|---|---|---|
 | 1 | **Unit (synthetic embeddings)** | Gate A (blocking) | Each type/phase asserted on hand-built embeddings: `theme_cluster` recovers K planted blobs (noise → label −1); `bridge` surfaces an engineered cross-cluster high-cosine pair; `recurring_object` detects a planted class across folders/days with exact metrics; suppression removes planted near-dup/same-day pairs (negative assertion) while a genuine cross-context pair survives (over-suppression guard); ranking yields an exact permutation. `make_blobs(seed)`; assert via `adjusted_rand_score ≥ 0.95`; every test ≥1 positive **and** ≥1 negative assertion; a mutation sanity-check (flip comparator / disable suppression → suite goes red) proves teeth. |
 | 2 | **Property-based** | Gate A (blocking) | Invariants: every member/representative id exists in input; representatives ⊆ members; score ∈ [0,1]; ≥2 members; len ≤ top_k; input row-order permutation doesn't change the connection SET; suppression idempotent. Hypothesis, fixed seed (derandomized in CI). |
-| 3 | **Determinism + golden snapshot** | Gate A (blocking) + tune-once guard | Two runs on identical input → byte-identical lists. Committed `tests/golden/connections.golden.json` matches after normalization (strip `generated_at`, round floats 4dp, canonicalize keys — `io_utils.atomic_write_json` uses `sort_keys=False`). Single `seed` threaded through clusterer/UMAP/`RandomState`; total-order sort `(-score, id)`. `UPDATE_GOLDENS=1` refresh with human-reviewed-diff policy. |
+| 3 | **Determinism (blocking) + golden snapshot (harden-only-if-positive, §2/Decision 25)** | Gate A | Two runs on identical input → byte-identical lists. Committed `tests/golden/connections.golden.json` matches after normalization (strip `generated_at`, round floats 4dp, canonicalize keys — `io_utils.atomic_write_json` uses `sort_keys=False`). Single `seed` threaded through clusterer/UMAP/`RandomState`; total-order sort `(-score, id)`. `UPDATE_GOLDENS=1` refresh with human-reviewed-diff policy. |
 | 4 | **Contract / schema** | Gate A handoff (blocking) | Every connection conforms to `schema_version 1.0`: required fields/types, `score ∈ [0,1]`, representatives ⊆ members. A `validate` path for `connections.json` analogous to `main.command_validate`. Dataclasses or `jsonschema`. |
 | 5 | **Static analysis / lint / types** | Gate A (blocking) | `pyproject.toml`: `ruff` (lint + isort), `ruff format --check` (or black), `mypy --strict`/pyright scoped to `src/connections*` + tests. `TypedDict`/dataclass for the metadata record so `list[dict]` is checkable. (Repo is fully annotated but has zero lint/type config.) |
 | 6 | **CLI-first** | Gate A — before any HTML/frontend (blocking) | `python main.py connections [--top-k N] [--seed S] [--out connections.json]` built + verified **before** the HTML renderer and **before** any Gate B frontend (new argparse subparser mirroring `main.py:280+`). `tests/test_connections_cli.py`: exit 0 on fixture, exit ≠0 on missing `embeddings.npy`, valid JSON written, `--help` works. HTML consumes this file, never engine internals. |
@@ -461,7 +484,7 @@ this extends an existing bar.
 - **Loop 4 (2026-06-19)** — convergence confirmation (fix-audit + plan-readiness + fresh-eyes;
   plan-readiness & fresh-eyes **clean**) → 0 must / 3 should, all stale cross-references left by the
   Loop-3 edits (unpinned L1-bridge test, §3.3 rescale wording, dim-reduction REQUIRED vs optional).
-  Applied. readiness `ready_after_minor` → Loop 5 confirms closure.
+  Applied. readiness `ready_after_minor`; the significance rule then stopped further loops (see below).
 - **Stopped by design (after Loop 4).** Per the significance rule: continue review loops only while
   findings change core **direction / build / architecture**. Loop 1 carried those; Loop 2 was the last
   with borderline-significant items; Loops 3–4 were parameter-precision and self-introduced cross-ref

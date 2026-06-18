@@ -18,6 +18,8 @@
 - **`folder` key:** `PurePosixPath(relative_path).parent.as_posix()`; root-level files → sentinel `"."`.
 - **Blocking verify set only** (per spec §8 triage): L1-bridge, L3-determinism, L6-CLI, L8-blinding. Golden-snapshot, property-based, contract, mutation, and the cluster sweep are **deferred** (harden-only-if-A0-positive).
 - **Pass margin (pre-registered):** engine valuable-count `≥ random + 2` AND `> naive`, over equal-N 15-card arms; naive `< 10` distinct → INCONCLUSIVE (never rescale).
+- **A0 status flag:** empty bridge output → status **`no_bridges`** (a tune-once signal), NOT `degenerate` — the spec reserves `degenerate` for A1 clustering pathology (spec §5.1 A0 note).
+- **`thumbnail_paths`:** NOT in the A0 `connections.json` (added in Phase A-data when thumbnails exist); rating cards derive `viz/thumbs/<id>.jpg` by convention.
 - Source of truth: [the spec](../specs/2026-06-19-img-network-hidden-connections-spike-design.md).
 
 ## File Structure
@@ -112,7 +114,7 @@ git commit -m "chore(connections): dev tooling + package scaffold"
   - `Metrics(coherence: float, surprise: float, n_folders: int, captured_at_span_days: int | None)`
   - `Evidence(rationale: str, metrics: Metrics)`
   - `Connection(id, type, label, member_image_ids, representative_image_ids, score, evidence)` with `to_dict() -> dict`
-  - `ConnectionsResult(connections: list[Connection], status: Literal['ok','degenerate'], diagnostics: dict)`
+  - `ConnectionsResult(connections: list[Connection], status: Literal['ok','no_bridges'], diagnostics: dict)`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -200,7 +202,7 @@ class Connection:
 @dataclass
 class ConnectionsResult:
     connections: list[Connection] = field(default_factory=list)
-    status: Literal["ok", "degenerate"] = "ok"
+    status: Literal["ok", "no_bridges"] = "ok"  # A0; 'degenerate' (clustering) is an A1 flag — spec §5.1
     diagnostics: dict[str, Any] = field(default_factory=dict)
 ```
 
@@ -357,7 +359,7 @@ git commit -m "feat(connections): bridge detection in [0.55,0.97) cross-folder (
 
 ---
 
-### Task 5: Scoring, ranking, and `build_connections` (+ degenerate/never-empty)
+### Task 5: Scoring, ranking, and `build_connections` (+ `no_bridges` status)
 
 **Files:**
 - Modify: `src/connections/engine.py`
@@ -365,7 +367,7 @@ git commit -m "feat(connections): bridge detection in [0.55,0.97) cross-folder (
 
 **Interfaces:**
 - Consumes: `bridge_pairs`, `Connection`, `Evidence`, `Metrics`, `ConnectionsResult`, `ConnectionParams`.
-- Produces: `build_connections(embeddings: np.ndarray, metadata: list[MetaRecord], params: ConnectionParams) -> ConnectionsResult` — bridge connections (2-member), ranked by `(-score, id)`, capped at `top_k`; `status="degenerate"` when no bridge pairs exist.
+- Produces: `build_connections(embeddings: np.ndarray, metadata: list[MetaRecord], params: ConnectionParams) -> ConnectionsResult` — bridge connections (2-member), ranked by `(-score, id)`, capped at `top_k`; `status="no_bridges"` when no bridge pairs exist (A0; the clustering `degenerate` flag is A1 — spec §5.1).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -383,11 +385,11 @@ def test_build_connections_ranks_and_caps():
     assert res.connections[0].score >= res.connections[1].score  # ranked desc
     assert all(len(c.member_image_ids) == 2 for c in res.connections)
 
-def test_build_connections_degenerate_when_no_bridges():
+def test_build_connections_no_bridges_status_when_empty():
     emb = np.array([[1,0,0],[0.999,0.044,0]], dtype=np.float32)  # only a near-dup pair
     md = _meta([("a","A/a.jpg"),("b","B/b.jpg")])
     res = build_connections(emb, md, ConnectionParams())
-    assert res.status == "degenerate"
+    assert res.status == "no_bridges"   # A0: empty bridges != clustering 'degenerate' (spec §5.1 A0 note)
     assert res.connections == []
 ```
 
@@ -433,7 +435,7 @@ def build_connections(embeddings, metadata, params: ConnectionParams) -> Connect
                           member_image_ids=c.member_image_ids,
                           representative_image_ids=c.representative_image_ids,
                           score=c.score, evidence=c.evidence) for k, c in enumerate(conns)]
-    status = "ok" if ranked else "degenerate"
+    status = "ok" if ranked else "no_bridges"
     return ConnectionsResult(connections=ranked, status=status,
                              diagnostics={"n_candidates": len(pairs)})
 ```
@@ -447,7 +449,7 @@ Expected: PASS (2 tests).
 
 ```bash
 git add src/connections/engine.py tests/test_connections_engine.py
-git commit -m "feat(connections): build_connections — score, rank, cap, degenerate flag"
+git commit -m "feat(connections): build_connections — score, rank, cap, no_bridges status"
 ```
 
 ---
@@ -622,9 +624,9 @@ def command_connections(config: dict, project_root: Path, top_k: int, seed: int,
     embeddings, metadata = load_aligned(data_dir)
     params = ConnectionParams(seed=seed, top_k=top_k)
     result = build_connections(embeddings, metadata, params)
-    out_path = data_dir / out if not Path(out).is_absolute() else Path(out)
+    out_path = Path(out)
     if not out_path.is_absolute():
-        out_path = project_root / out
+        out_path = data_dir / out
     write_connections_json(result, out_path, params=params, generated_at=now_utc_iso())
     print(json.dumps({"connections": len(result.connections), "status": result.status,
                       "out": str(out_path)}, indent=2))
