@@ -111,3 +111,24 @@ def build_random_arm(metadata: list[MetaRecord], *, n: int = 15, seed: int = 7) 
             )
         )
     return arm
+
+
+def compute_gate_a_verdict(
+    *,
+    engine_valuable: int,
+    engine_wrong: int,
+    naive_valuable: int,
+    random_valuable: int,
+    naive_distinct_cards: int,
+    n_per_arm: int = 15,
+) -> str:
+    # Down-match: thresholds are pre-registered for N=15 and never rescaled (spec §3.2).
+    if naive_distinct_cards < 10:
+        return "INCONCLUSIVE"
+    beats_random = engine_valuable >= random_valuable + 2  # pre-registered margin (§13.1)
+    beats_naive = engine_valuable > naive_valuable
+    if engine_valuable < 2 or not beats_random or not beats_naive:
+        return "KILL"
+    if engine_valuable >= 3 and engine_wrong <= 5 and beats_random and beats_naive:
+        return "PASS"
+    return "TUNE_ONCE"

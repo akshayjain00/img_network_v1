@@ -5,7 +5,12 @@ import sys
 
 import numpy as np
 
-from src.connections.arms import build_naive_arm, build_random_arm, naive_distinct_count
+from src.connections.arms import (
+    build_naive_arm,
+    build_random_arm,
+    compute_gate_a_verdict,
+    naive_distinct_count,
+)
 from src.connections.types import ConnectionParams, MetaRecord
 
 
@@ -58,3 +63,42 @@ def test_arms_module_is_model_free():
     )
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def _v(**kw):
+    base = dict(
+        engine_valuable=0,
+        engine_wrong=0,
+        naive_valuable=0,
+        random_valuable=0,
+        naive_distinct_cards=15,
+    )
+    base.update(kw)
+    return compute_gate_a_verdict(**base)
+
+
+def test_verdict_inconclusive_when_naive_down_matched():
+    assert _v(engine_valuable=9, naive_distinct_cards=9) == "INCONCLUSIVE"
+
+
+def test_verdict_kill_when_too_few_valuable():
+    assert _v(engine_valuable=1, naive_valuable=0, random_valuable=0) == "KILL"
+
+
+def test_verdict_kill_when_not_beating_random_margin():
+    assert _v(engine_valuable=3, random_valuable=2, naive_valuable=0) == "KILL"  # 3 < 2+2
+
+
+def test_verdict_kill_when_not_beating_naive():
+    assert _v(engine_valuable=4, random_valuable=1, naive_valuable=4) == "KILL"  # not > naive
+
+
+def test_verdict_pass_when_all_criteria_met():
+    assert _v(engine_valuable=5, engine_wrong=2, random_valuable=1, naive_valuable=2) == "PASS"
+
+
+def test_verdict_tune_once_borderline():
+    assert _v(engine_valuable=2, random_valuable=0, naive_valuable=0) == "TUNE_ONCE"  # 2 valuable
+    assert (
+        _v(engine_valuable=6, engine_wrong=6, random_valuable=1, naive_valuable=2) == "TUNE_ONCE"
+    )  # wrong>5
