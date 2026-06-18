@@ -84,3 +84,43 @@ def test_build_connections_no_bridges_status_when_empty():
     # A0: empty bridges != clustering 'degenerate' (spec §5.1 A0 note)
     assert res.status == "no_bridges"
     assert res.connections == []
+
+
+def test_build_connections_band_and_suppression_via_public_api():
+    # Mirrors the L1 fixture used by test_bridge_pairs_in_band_cross_folder_only, but asserts
+    # the same guarantees through the PUBLIC build_connections interface so the guarantee is
+    # pinned at the seam that callers actually depend on (refactor-proof).
+    #
+    # Vectors (all pre-unit; l2_normalize is idempotent on unit vectors):
+    #   a=[1,0,0]          folder A
+    #   b=[0.8,0.6,0]      folder B  cos(a,b)=0.8  -> in-band bridge (expected to surface)
+    #   c=[0.999,0.044,0]  folder A  cos(a,c)~0.999 -> same-folder near-dup (same-folder guard)
+    #   d=[0.3,0.954,0]    folder B  cos(a,d)=0.3   -> below band (excluded)
+    #   e=[0.999,0.044,0]  folder C  cos(a,e)~0.999 -> cross-folder near-dup (suppressed)
+    emb = np.array(
+        [
+            [1.0, 0.0, 0.0],
+            [0.8, 0.6, 0.0],
+            [0.999, 0.044, 0.0],
+            [0.3, 0.954, 0.0],
+            [0.999, 0.044, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    md = _meta(
+        [("a", "A/a.jpg"), ("b", "B/b.jpg"), ("c", "A/c.jpg"), ("d", "B/d.jpg"), ("e", "C/e.jpg")]
+    )
+    res = build_connections(emb, md, ConnectionParams())
+
+    # member_image_ids is already sorted; collect as frozensets of (id1, id2) tuples
+    surfaced = {tuple(conn.member_image_ids) for conn in res.connections}
+
+    def contains_both(x: str, y: str) -> bool:
+        pair = tuple(sorted([x, y]))
+        return pair in surfaced
+
+    assert ("a", "b") in surfaced  # positive: in-band cross-folder bridge IS surfaced
+    assert not contains_both("a", "c")  # negative: same-folder pair excluded before near-dup check
+    assert not contains_both("a", "d")  # negative: below-band pair excluded
+    assert not contains_both("a", "e")  # negative: cross-folder near-dup suppressed
+    assert res.status == "ok"
