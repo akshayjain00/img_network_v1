@@ -1,4 +1,6 @@
 from src.connections.types import Connection, Evidence, Metrics
+import numpy as np
+from src.connections.engine import l2_normalize, folder_of
 
 def test_connection_to_dict_round_trips_fields():
     c = Connection(
@@ -11,3 +13,12 @@ def test_connection_to_dict_round_trips_fields():
     assert d["member_image_ids"] == ["a", "b"]
     assert d["evidence"]["metrics"]["coherence"] == 0.8
     assert d["score"] == 0.8
+
+def test_l2_normalize_unit_rows_and_zero_safe():
+    out = l2_normalize(np.array([[3.0, 4.0], [0.0, 0.0]], dtype=np.float32))
+    assert np.allclose(np.linalg.norm(out[0]), 1.0)
+    assert np.allclose(out[1], 0.0)  # zero row stays zero, no NaN
+
+def test_folder_of_parent_and_root_sentinel():
+    assert folder_of("trip/day1/IMG.jpg") == "trip/day1"
+    assert folder_of("IMG.jpg") == "."
