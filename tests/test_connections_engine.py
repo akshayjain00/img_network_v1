@@ -30,17 +30,20 @@ def _meta(ids_paths):
     return [MetaRecord(image_id=i, relative_path=p, captured_at=None) for i, p in ids_paths]
 
 def test_bridge_pairs_in_band_cross_folder_only():
-    # a,b cross-folder cosine ~0.8 -> bridge; c near-identical to a (>=0.97) -> suppressed;
+    # a,b cross-folder cosine ~0.8 -> bridge; c near-identical to a (>=0.97, same-folder) -> suppressed by same-folder guard;
+    # e near-identical to a (>=0.97, cross-folder) -> suppressed by near-dup cosine check;
     # d cross-folder but cosine ~0.3 (< low) -> not surfaced
     emb = np.array([
         [1.0, 0.0, 0.0],     # a (folder A)
         [0.8, 0.6, 0.0],     # b (folder B)  cos(a,b)=0.8
-        [0.999, 0.044, 0.0], # c (folder A)  cos(a,c)~0.999 -> near-dup
+        [0.999, 0.044, 0.0], # c (folder A)  cos(a,c)~0.999 -> near-dup (same-folder guard)
         [0.3, 0.954, 0.0],   # d (folder B)  cos(a,d)=0.3 -> below band
+        [0.999, 0.044, 0.0], # e (folder C)  cos(a,e)~0.999 -> near-dup (cross-folder, c < params.near_dup)
     ], dtype=np.float32)
-    md = _meta([("a","A/a.jpg"),("b","B/b.jpg"),("c","A/c.jpg"),("d","B/d.jpg")])
+    md = _meta([("a","A/a.jpg"),("b","B/b.jpg"),("c","A/c.jpg"),("d","B/d.jpg"),("e","C/e.jpg")])
     pairs = bridge_pairs(l2_normalize(emb), md, ConnectionParams())
     got = {(min(md[i]["image_id"],md[j]["image_id"]), max(md[i]["image_id"],md[j]["image_id"])) for i,j,_ in pairs}
     assert ("a","b") in got            # positive: in-band, cross-folder
-    assert ("a","c") not in got        # negative: near-dup suppressed
+    assert ("a","c") not in got        # negative: same-folder pair excluded before near-dup check
     assert ("a","d") not in got        # negative: below band
+    assert ("a","e") not in got        # negative: cross-folder near-dup suppressed
