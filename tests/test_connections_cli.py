@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 
 def _seed(tmp: Path):
@@ -56,3 +57,15 @@ def test_connections_cli_missing_embeddings_nonzero(tmp_path):
     _write_config(tmp_path)
     r = _run(["--config", str(tmp_path / "config.yaml"), "connections"], tmp_path)
     assert r.returncode != 0
+
+
+def test_preflight_cli_clean_exit0(tmp_path):
+    (tmp_path / "input_images").mkdir()
+    Image.new("RGB", (16, 16)).save(tmp_path / "input_images" / "a.jpg")
+    (tmp_path / "config.yaml").write_text(
+        "processing:\n  image_formats: ['.jpg']\n"
+        f"paths:\n  input_folder: {tmp_path / 'input_images'}\n"
+        f"  data_folder: {tmp_path / 'data'}\n  viz_folder: {tmp_path / 'viz'}\n"
+    )
+    r = _run(["--config", str(tmp_path / "config.yaml"), "preflight"], tmp_path)
+    assert r.returncode == 0, r.stderr

@@ -269,6 +269,16 @@ def command_connections(config: dict, project_root: Path, top_k: int, seed: int,
     return 0
 
 
+def command_preflight(config: dict, project_root: Path) -> int:
+    from src.preflight import preflight_errors, scan_corpus
+
+    paths = ensure_dirs(project_root, config)
+    report = scan_corpus(paths["input_dir"], config["processing"]["image_formats"])
+    errors = preflight_errors(report)
+    print(json.dumps({"preflight": report, "errors": errors}, indent=2))
+    return 1 if errors else 0
+
+
 def command_run(config: dict, project_root: Path) -> int:
     paths = ensure_dirs(project_root, config)
     logger = setup_logging(paths["data_dir"] / "pipeline.log")
@@ -355,6 +365,13 @@ def build_parser() -> argparse.ArgumentParser:
     conn_parser.add_argument("--out", default="connections.json")
     conn_parser.set_defaults(handler=lambda args, config, root: command_connections(
         config, root, top_k=args.top_k, seed=args.seed, out=args.out))
+
+    preflight_parser = subparsers.add_parser(
+        "preflight", help="Scan input corpus: extension counts, EXIF coverage, HEIC guard (L7)"
+    )
+    preflight_parser.set_defaults(
+        handler=lambda args, config, root: command_preflight(config, root)
+    )
 
     return parser
 
