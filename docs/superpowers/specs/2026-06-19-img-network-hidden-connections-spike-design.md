@@ -1,7 +1,7 @@
 # Hidden-Connections Validation Spike — Design Spec
 
 - **Date:** 2026-06-19
-- **Status:** Loop 2 closure review applied; 1 clarification open (Gate-A pass margin, §13.1)
+- **Status:** Loop 3 applied (plan-ready after minor fixes); Loop 4 convergence check
 - **Project:** `img_network` (personal image knowledge-graph)
 - **Review:** manager-orchestrated maker-checker; Loop 1 = 6 checkers / 57 findings → 19 consolidated recommendations (see §12 Decision Log, §14 Review Log)
 
@@ -49,7 +49,9 @@ Answer, on the owner's real ~500 photos:
 This is a **validation** spike, not a product build. Deliverable = a **verdict** (+ the
 reusable, verified `connections` engine if the verdict is positive). **Effort tripwire:**
 ~half a day (pre-committed; MPS-accelerated extraction); if exceeded before a verdict, stop
-and reassess rather than polish.
+and reassess rather than polish. **Blocking-verification triage** (to trust an A0 verdict within
+budget): only **L1-bridge + L3-determinism + L6-CLI + L8-blinding** are blocking; golden-snapshot,
+property-based, contract, mutation, and the {3,5,8} sweep are **harden-only-if-positive** (post-tripwire).
 
 ---
 
@@ -73,14 +75,18 @@ post-reveal review.
 ### 3.2 Blinded, control-anchored rating (debiased)
 The maker rating their own labeled engine output is unfalsifiable self-grading. Instead:
 
-- **Three arms**, **equal-N** (15 engine + 15 naive + 15 random = **45 shuffled cards**; if naive
-  can't yield 15 distinct, down-match all arms to the minimum), interleaved & shuffled, **thumbnail-only**
-  (label/rationale/score/type/id/metrics stripped; anonymized single-namespace ids — a seeded
-  permutation, no per-arm structure; shuffle seed persisted in the rating-log header):
+- **Three arms**, **equal-N** (15 engine + 15 naive + 15 random = **45 shuffled cards**; thresholds are
+  pre-registered for N=15 and are **never rescaled** — see the INCONCLUSIVE rule), interleaved & shuffled,
+  **thumbnail-only** (label/rationale/score/type/id/metrics stripped; anonymized single-namespace ids — a
+  seeded permutation, no per-arm structure; shuffle seed persisted in the rating-log header):
   1. **Engine** — real `connections` output.
-  2. **Naive baseline** — top cosine groups + suppression, **no** HDBSCAN, **no**
-     surprise×coherence ranking (reuse `build_graph.build_similarity_edges`).
-  3. **Random control** — random cross-folder groups of matched size.
+  2. **Naive baseline** — the top-15 `build_graph.build_similarity_edges` pairs after the same §5.4
+     suppression, each presented as a **2-member card** (no HDBSCAN, no surprise×coherence ranking).
+     "Distinct" = distinct unordered image-pair.
+  3. **Random control** — cross-folder member-sets sampled to **match the engine cards' member-count
+     distribution one-for-one**.
+  - **Down-match → INCONCLUSIVE:** if the naive arm yields **< 10 distinct** cards, declare Gate A
+    **inconclusive** (do NOT rescale the N=15 thresholds, which are pre-registered).
 - Owner rates each card *obvious / valuable / wrong* and locks ratings **before** arm labels
   are revealed. A rating-log CSV (`anonymized_card_id, arm, rating, timestamp`) is committed.
 - **Tune-once** re-rates on a freshly re-shuffled/re-blinded set (same seed) so the delta is
@@ -92,7 +98,7 @@ interleaved control/baseline cards. **Distinctness:** near-variant connections o
 count once. Verdict:
 
 - **KILL** if `< 2` distinct valuable, **or** the engine arm does **not** beat the random control
-  by the pre-registered margin (**default: engine valuable-count ≥ random + 2** — owner to confirm, §13.1),
+  by the pre-registered margin (**engine valuable-count ≥ random + 2**, CONFIRMED §13.1),
   **or** does not exceed the naive baseline (**engine valuable-count > naive**) → no feel can save garbage.
 - **TUNE-ONCE** if `2` valuable, or `> 5` wrong of 15, or borderline-vs-control → recalibrate
   once, re-rate.
@@ -102,8 +108,9 @@ count once. Verdict:
 Owner judges whether exploration is **good, smooth, intuitive** — on the *connection→drill-down
 concept*, not the throwaway prototype's polish. Judged with engine **and** blinded-baseline
 connections in the identical UI, so "feel" measures UX, not pre-endorsed content. Gated behind
-the Playwright-MCP pre-condition (§8 layer 9). **"would-reopen"** is an explicit rated axis
-here (and at the end of Gate A): *"would you open this again next week?"* — required for pass.
+the Playwright-MCP pre-condition (§8 layer 9). **"would-reopen"** (*"would you open this again next
+week?"*) is judged **here at Gate B**, after real exploration — **not** at the blinded, non-interactive
+Gate A (where it would be too noisy to gate on; it may be recorded there as a non-gating note).
 
 ### 3.5 Overall verdict — TWO independent results (not a hard AND) — **CONFIRMED (Q3)**
 Report Gate A and Gate B separately with a decision matrix:
@@ -188,9 +195,10 @@ for `metadata[i]` (resolving `embedding_index.json` exactly as `build_graph.py:1
 
 **Phase 0 — normalize & reduce (REQUIRED):** L2-normalize embeddings **inside**
 `build_connections` (verified: `embeddings.npy` is stored *unnormalized* float32; normalization
-only happens in `build_graph._normalize_rows`). Reduce to ~10–50 dims via **UMAP (cosine
-metric)** before density clustering, *or* cluster unit-norm vectors with cosine — state which
-in code. Raw 512-d Euclidean clustering is magnitude-dominated and curse-of-dimensionality-prone.
+only happens in `build_graph._normalize_rows`). **Default:** cluster **unit-norm vectors with cosine**
+(no extra dependency, deterministic). UMAP dim-reduction (~10–50 dims, cosine) is a
+**pre-committed-or-ruled-out lever** (like ViT-L/14); if used, pin it in §9 and flag its numba/llvmlite
+build + determinism risk. Raw 512-d Euclidean clustering is magnitude-dominated and curse-of-dimensionality-prone.
 
 **Phase 1 — cluster:** density clustering with `min_cluster_size = max(3, round(0.01·N))`
 (not hardcoded 5). **Degenerate-case path:** if 0 clusters, noise-fraction > 85%, or one cluster
@@ -225,8 +233,12 @@ adds the rest only if A0 survives.
   `state.py:38` sha256 only catches byte-identical, insufficient). Suppress near-dup / same-day / same-folder pairs.
 - **`coherence(C)`** = mean pairwise cosine among members (on L2-normalized embeddings),
   normalized to [0,1].
-- **`surprise(C)`** = normalized spread across distinct source folders (+ time-buckets if
-  `captured_at` exists), e.g. `1 − 1/n_distinct_folders` or normalized folder-entropy.
+- **`surprise(C)`** = **normalized folder-entropy** of members' `folder` keys, scaled to [0,1]. If any
+  member has `captured_at`, combine with **normalized time-entropy** (month buckets) as the **mean** of
+  the two; **folder-only** when no member has a date. (Single pinned formula — no per-impl choice.)
+- **Bridge candidate band:** a cross-folder pair is a `bridge` candidate when **cosine ∈ [0.55, 0.97)**
+  (`T_low = 0.55` is a **tune-once calibration knob**, like the score operator; ≥ 0.97 is near-dup,
+  suppressed). The §8.1 L1 bridge test targets this band.
 - **`score`** = `coherence × surprise` (product → must be **both** tight **and** spread);
   exact operator (product vs z-scored weighted sum) is a **calibration knob** (tune-once).
 - **Proxy gap (documented):** engine "surprise" = novelty-vs-folders; human "surprising" =
@@ -320,7 +332,7 @@ this extends an existing bar.
 ### 8.1 Explicit required test cases (pinned in Loop 2)
 - **L1 degenerate path:** on an all-noise / one-giant-cluster `make_blobs` fixture, `build_connections` returns the `degenerate` flag (does **not** raise, does **not** KILL) **and** still emits ≥1 non-empty `bridge`/`recurring_object` card (cluster-independent "never empty"); a healthy fixture does **not** raise the flag (positive+negative pair).
 - **L1 EXIF-missing degradation:** on a fixture mixing records with/without `captured_at`, date-less members still get a finite **folder-only** surprise (no NaN/0-collapse) and are ranked; adding/removing a timestamp on ONE member does not change another member's surprise (proves per-file, not global).
-- **L3 golden input:** the golden is produced by `build_connections` over a **committed synthetic fixture** (`tests/fixtures/golden_input/embeddings.npy` + `metadata.jsonl` from `make_blobs(seed)`), never over `data/` or §11.1 cached real embeddings; `UPDATE_GOLDENS=1` regenerates from only that fixture (keeps L10 "clean clone" true).
+- **L3 golden input:** the golden is produced by `build_connections` over a **committed synthetic fixture** (`tests/fixtures/golden_input/embeddings.npy` + `metadata.jsonl` from `make_blobs(seed)`), never over `data/` or the §11 step-1 cached real embeddings; `UPDATE_GOLDENS=1` regenerates from only that fixture (keeps L10 "clean clone" true).
 - **L7 pre-flight fails loudly:** a fixture dir with a high unrecognized-extension fraction (and one with a material `.heic` fraction) makes the pre-flight exit non-zero; a clean fixture passes. Threshold pinned to a concrete number.
 - **L8 blinding integrity:** given 3 arm card-lists, each emitted card payload contains **only** `{anonymized_card_id, thumbnail_paths}` (no arm/label/score/type/source-id leak); ids are a single seeded permutation (no per-arm prefix/ranges); rendered order is interleaved (runs-test / arm-sequence entropy under the seed); the shuffle seed is persisted in the rating-log header.
 - **L2/L6 alignment:** member/representative-id existence checks and the CLI matrix assembly both assert the §5.1 parallel-arrays invariant.
@@ -344,6 +356,9 @@ this extends an existing bar.
 - **Cold-run reality:** §11 step 1 is *from-scratch* (model download ~600MB CLIP + YOLO + embed
   all ~500), not "reuse" — zero artifacts exist on disk. Embeddings computed once, cached.
 - The non-atomic-write issue is **accepted** (not fixed) for the spike — a ≤500-image re-run is cheap.
+- **.gitignore (privacy):** add `viz/thumbs/` and the rating-instrument HTML (e.g. `viz/rating.html`) to
+  `.gitignore` — current ignores miss them, so personal-photo thumbnails would be git-trackable, conflicting
+  with §4.4. Thumbnails are **local-only**.
 
 ---
 
@@ -395,9 +410,14 @@ this extends an existing bar.
 | 15 | **Compute/effort** | CPU / **MPS + ~half day** / MPS + ~1 day | **Add MPS branch; cap ~half day** (CONFIRMED Q4) | M2 GPU idle under cuda-or-cpu-only `_resolve_device()`; bounded spike |
 | 16 | Embeddings↔metadata alignment | parallel arrays / `clip_embedding_idx` lookup | **Parallel arrays** pre-aligned by the CLI; engine ignores `clip_embedding_idx` | Keeps engine model-free; mirrors the existing `build_similarity_edges` contract (Loop 2) |
 | 17 | `folder` derivation | parent dir / top-level dir / full dirname | **Full relative parent dir**; root-level → sentinel `"."` | `relative_path` is the only structural field; finest cross-folder signal (Loop 2) |
-| 18 | Per-arm count + pass margin | unequal+rate-normalized / **equal-N + count margin** | **15/15/15 = 45 shuffled**; engine ≥ random + 2 AND engine > naive (delta pending §13.1) | Equal denominators make "beats control" computable; closes an arm-identity leak (Loop 2) |
+| 18 | Per-arm count + pass margin | unequal+rate-normalized / **equal-N + count margin** | **15/15/15 = 45 shuffled**; engine ≥ random + 2 AND engine > naive (CONFIRMED); naive < 10 distinct → INCONCLUSIVE, no rescale (Loop 3) | Equal denominators make "beats control" computable; closes an arm-identity leak (Loop 2) |
 | 19 | Golden-snapshot input | real cached embeddings / **committed synthetic fixture** | **Synthetic `make_blobs` fixture** under `tests/fixtures` | Real photos gitignored → would break the clean-clone requirement (Loop 2) |
 | 20 | Perceptual-hash leg | keep phash / **drop, keep CLIP cosine ≥ 0.97** | **Drop phash** for the spike; CLIP cosine ≥ 0.97 within folder ±1-day | Fully specified, no new unpinned dependency for a throwaway spike (Loop 2) |
+| 21 | Bridge candidate band | unspecified / **cosine ∈ [0.55, 0.97)** | **[0.55, 0.97)**; `T_low` a tune-once knob | A0 is the first KILL-capable deliverable; its core param must be reproducible (Loop 3) |
+| 22 | `surprise(C)` formula | `1−1/n_folders` / entropy / **pinned** | **Normalized folder-entropy [0,1]**; mean with month time-entropy if dates; folder-only otherwise | Two candidate formulas diverge and feed the rated top-15 (Loop 3) |
+| 23 | would-reopen placement | gate Gate A / **Gate B only** | **Gate B only**; Gate A may record it non-gating | Gate A is blinded/non-interactive; repeat-value needs real exploration (Loop 3) |
+| 24 | Naive/random arm construction | unspecified / **pinned** | Naive = top-15 suppressed similarity pairs as 2-member cards; random = member-count-matched cross-folder sets | `build_similarity_edges` returns pairs not groups; verdict turns on equal-N (Loop 3) |
+| 25 | Verification triage vs budget | full suite blocking / **minimal blocking set** | Blocking: L1-bridge + L3 + L6 + L8; rest harden-only-if-positive | Full suite is the long pole vs the half-day tripwire (Loop 3) |
 
 ---
 
@@ -412,10 +432,9 @@ this extends an existing bar.
 4. **Compute/time → "Add MPS; cap ~half day."** Add `mps` branch to `_resolve_device()`; stop and
    reassess after ~half a day if no verdict. (§6, §9, §2)
 
-### 13.1 Newly opened (Loop 2) — pre-register before building
-5. **Gate-A pass margin:** what delta must the engine arm beat the random control by, and how must it
-   exceed naive? Default applied: **engine valuable-count ≥ random + 2 AND engine > naive**. Must be
-   pre-registered now — picking it after seeing data defeats the debiasing. (§3.3)
+### 13.1 Resolved (Loop 2, pre-registered 2026-06-19)
+5. **Gate-A pass margin → "Moderate."** Pre-registered: **engine valuable-count ≥ random + 2 AND
+   engine > naive** (over equal-N 15-card arms). Fixed before any data was seen, preserving the debiasing. (§3.3)
 
 ---
 
@@ -423,7 +442,7 @@ this extends an existing bar.
 
 - **Loop 1 (2026-06-19)** — manager-orchestrated maker-checker. 6 critical checkers (blind_spots 12,
   resource 7, logic 10, verification 14, methodology 7, scope 7 = 57 findings) → manager consolidated
-  to 19 recommendations (7 must / 10 should / 2 nice), 14 decision-log entries, a 10-layer verification
+  to 19 recommendations (7 must / 10 should / 2 nice), 14 decision-log entries (row 15 added with the Q4 resolution), a 10-layer verification
   plan, 4 user clarifications. All technical premises verified against code. `converged: false` — broad
   multi-lens review hit diminishing returns; remaining work is user-input + a targeted re-review of the
   revised §3/§5/§8.
@@ -432,3 +451,8 @@ this extends an existing bar.
   verified against code (parallel-array vs `clip_embedding_idx`; no `folder` field; two `_resolve_device`
   copies; golden-vs-clean-clone contradiction). 1 residual clarification (pass margin, §13.1).
   `converged: false` → apply + one final re-verify loop after the margin is set.
+- **Loop 3 (2026-06-19)** — final re-verify (consistency + plan-readiness + fresh-eyes; all verdicts
+  `minor_only`) → 2 must / 4 should / 4 nice, all small/local; readiness `ready_after_minor`. Pinned the
+  bridge similarity band, the down-match→INCONCLUSIVE rule, the `surprise` formula, naive/random arm
+  construction, would-reopen→Gate B, the Phase-0 cosine default, and a blocking-verification triage.
+  Loop 4 confirms convergence.
