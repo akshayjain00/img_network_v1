@@ -47,3 +47,22 @@ def test_bridge_pairs_in_band_cross_folder_only():
     assert ("a","c") not in got        # negative: same-folder pair excluded before near-dup check
     assert ("a","d") not in got        # negative: below band
     assert ("a","e") not in got        # negative: cross-folder near-dup suppressed
+
+from src.connections.engine import build_connections
+
+def test_build_connections_ranks_and_caps():
+    emb = np.array([[1,0,0],[0.8,0.6,0],[0.6,0.8,0]], dtype=np.float32)  # a-b cos .8, a-c cos .6, b-c cos .96
+    md = _meta([("a","A/a.jpg"),("b","B/b.jpg"),("c","C/c.jpg")])
+    params = ConnectionParams(top_k=2)
+    res = build_connections(emb, md, params)
+    assert res.status == "ok"
+    assert len(res.connections) == 2                      # capped at top_k
+    assert res.connections[0].score >= res.connections[1].score  # ranked desc
+    assert all(len(c.member_image_ids) == 2 for c in res.connections)
+
+def test_build_connections_no_bridges_status_when_empty():
+    emb = np.array([[1,0,0],[0.999,0.044,0]], dtype=np.float32)  # only a near-dup pair
+    md = _meta([("a","A/a.jpg"),("b","B/b.jpg")])
+    res = build_connections(emb, md, ConnectionParams())
+    assert res.status == "no_bridges"   # A0: empty bridges != clustering 'degenerate' (spec §5.1 A0 note)
+    assert res.connections == []
