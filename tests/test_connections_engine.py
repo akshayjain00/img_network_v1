@@ -22,3 +22,25 @@ def test_l2_normalize_unit_rows_and_zero_safe():
 def test_folder_of_parent_and_root_sentinel():
     assert folder_of("trip/day1/IMG.jpg") == "trip/day1"
     assert folder_of("IMG.jpg") == "."
+
+from src.connections.types import ConnectionParams, MetaRecord
+from src.connections.engine import bridge_pairs
+
+def _meta(ids_paths):
+    return [MetaRecord(image_id=i, relative_path=p, captured_at=None) for i, p in ids_paths]
+
+def test_bridge_pairs_in_band_cross_folder_only():
+    # a,b cross-folder cosine ~0.8 -> bridge; c near-identical to a (>=0.97) -> suppressed;
+    # d cross-folder but cosine ~0.3 (< low) -> not surfaced
+    emb = np.array([
+        [1.0, 0.0, 0.0],     # a (folder A)
+        [0.8, 0.6, 0.0],     # b (folder B)  cos(a,b)=0.8
+        [0.999, 0.044, 0.0], # c (folder A)  cos(a,c)~0.999 -> near-dup
+        [0.3, 0.954, 0.0],   # d (folder B)  cos(a,d)=0.3 -> below band
+    ], dtype=np.float32)
+    md = _meta([("a","A/a.jpg"),("b","B/b.jpg"),("c","A/c.jpg"),("d","B/d.jpg")])
+    pairs = bridge_pairs(l2_normalize(emb), md, ConnectionParams())
+    got = {(min(md[i]["image_id"],md[j]["image_id"]), max(md[i]["image_id"],md[j]["image_id"])) for i,j,_ in pairs}
+    assert ("a","b") in got            # positive: in-band, cross-folder
+    assert ("a","c") not in got        # negative: near-dup suppressed
+    assert ("a","d") not in got        # negative: below band
