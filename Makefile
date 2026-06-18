@@ -1,7 +1,9 @@
 .PHONY: verify
+GATED = src/connections src/device.py
 verify:
-	ruff check src/connections tests
-	ruff format --check src/connections tests
+	ruff check $(GATED) tests
+	ruff format --check $(GATED) tests
 	mypy
 	pytest tests/test_connections_engine.py tests/test_connections_io.py \
-	       tests/test_connections_cli.py tests/test_connections_rating.py -q
+	       tests/test_connections_cli.py tests/test_connections_rating.py \
+	       tests/test_device.py -q

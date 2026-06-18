@@ -4,19 +4,11 @@ from pathlib import Path
 
 import numpy as np
 
+from src.device import resolve_device
 from src.extract_clip import embed_text, load_clip
 from src.io_utils import ensure_dirs, load_json, load_numpy, retry_with_backoff, setup_logging
 from src.schemas import SearchResult
 from src.state import load_state
-
-
-def _resolve_device() -> str:
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
 
 
 def search_images(
@@ -53,7 +45,7 @@ def search_images(
 
     matrix = np.vstack(candidate_vectors).astype(np.float64)
 
-    device = _resolve_device()
+    device = resolve_device()
     logger.info("Running search query with CLIP on device=%s", device)
     clip_context = retry_with_backoff(lambda: load_clip(config["models"]["clip"], device), logger)
     query_vec = embed_text(clip_context, query).astype(np.float64)

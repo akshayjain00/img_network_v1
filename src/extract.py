@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 
+from src.device import resolve_device
 from src.extract_clip import embed_images, load_clip
 from src.extract_yolo import detect_objects, load_yolo
 from src.io_utils import (
@@ -26,15 +27,6 @@ from src.io_utils import (
 )
 from src.schemas import ExtractionSummary, SCHEMA_VERSION
 from src.state import diff_state_vs_disk, load_state, save_state_atomic, scan_images
-
-
-def _resolve_device() -> str:
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
 
 
 def _clear_cuda_cache() -> None:
@@ -167,7 +159,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     clip_ready_targets: list[Any] = []
 
     if valid_targets:
-        device = _resolve_device()
+        device = resolve_device()
         logger.info("Loading CLIP on device=%s", device)
         clip_context = retry_with_backoff(
             lambda: load_clip(config["models"]["clip"], device), logger
@@ -216,7 +208,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     detections_map: dict[str, list[dict[str, Any]]] = {}
 
     if clip_ready_targets:
-        device = _resolve_device()
+        device = resolve_device()
         logger.info("Loading YOLO on device=%s", device)
         yolo_context = retry_with_backoff(
             lambda: load_yolo(config["models"]["yolo"], device), logger
