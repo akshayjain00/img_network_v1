@@ -284,8 +284,9 @@ def command_rating(config: dict, project_root: Path, seed: int, out: str, log: s
     ids = [m["image_id"] for m in metadata]
     params = ConnectionParams(seed=seed)
     engine = build_connections(embeddings, metadata, params).connections[: params.top_k]
-    naive = build_naive_arm(ids, embeddings, metadata, params, k=params.top_k)
-    random_arm = build_random_arm(metadata, n=len(engine), seed=seed)
+    n = len(engine)
+    naive = build_naive_arm(ids, embeddings, metadata, params, k=n)
+    random_arm = build_random_arm(metadata, n=n, seed=seed)
     pub, key = build_rating_cards(engine, naive, random_arm, seed=seed)
     out_path = Path(out) if Path(out).is_absolute() else viz_dir / "rating.html"
     render_rating_html(pub, out_path)
@@ -302,6 +303,9 @@ def command_rating(config: dict, project_root: Path, seed: int, out: str, log: s
         json.dumps(
             {
                 "cards": len(pub),
+                "engine": len(engine),
+                "naive": len(naive),
+                "random": len(random_arm),
                 "naive_distinct": naive_distinct_count(ids, embeddings, metadata, params),
                 "html": str(out_path),
                 "log": str(log_path),

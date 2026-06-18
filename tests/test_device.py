@@ -8,15 +8,6 @@ import pytest
 from src.device import resolve_device
 
 
-class _Backends:
-    class mps:
-        _v = False
-
-        @classmethod
-        def is_available(cls):
-            return cls._v
-
-
 def _fake_torch(cuda: bool, mps: bool):
     t = types.ModuleType("torch")
     t.cuda = types.SimpleNamespace(is_available=lambda: cuda)  # type: ignore[attr-defined]

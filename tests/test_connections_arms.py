@@ -34,6 +34,7 @@ def test_naive_arm_excludes_same_folder_and_near_dup():
     pairs = {tuple(sorted(c.member_image_ids)) for c in arm}
     assert ("a", "b") in pairs  # cross-folder, in-band
     assert ("a", "c") not in pairs  # near-dup suppressed
+    assert ("a", "d") not in pairs  # same-folder pair suppressed
     assert all(len(c.member_image_ids) == 2 for c in arm)
     assert all(c.label == "naive" for c in arm)
 
@@ -49,6 +50,7 @@ def test_random_arm_cross_folder_two_member_deterministic():
     arm1 = build_random_arm(md, n=2, seed=7)
     arm2 = build_random_arm(md, n=2, seed=7)
     assert [c.member_image_ids for c in arm1] == [c.member_image_ids for c in arm2]  # deterministic
+    assert len(arm1) == 2  # 2 distinct cross-folder pairs available; loop can't pass vacuously
     for c in arm1:
         f = {
             m["relative_path"].rsplit("/", 1)[0] for m in md if m["image_id"] in c.member_image_ids
