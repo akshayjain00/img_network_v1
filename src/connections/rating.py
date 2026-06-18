@@ -1,12 +1,20 @@
 from __future__ import annotations
+
 from typing import Any
+
 import numpy as np
+
 from .types import Connection
 
-def build_rating_cards(engine: list[Connection], naive: list[Connection],
-                       random_arm: list[Connection], *, seed: int) -> tuple[list[dict], list[dict]]:
+
+def build_rating_cards(
+    engine: list[Connection], naive: list[Connection], random_arm: list[Connection], *, seed: int
+) -> tuple[list[dict], list[dict]]:
     tagged: list[tuple[str, Connection]] = (
-        [("engine", c) for c in engine] + [("naive", c) for c in naive] + [("random", c) for c in random_arm])
+        [("engine", c) for c in engine]
+        + [("naive", c) for c in naive]
+        + [("random", c) for c in random_arm]
+    )
     rng = np.random.RandomState(seed)
     order = rng.permutation(len(tagged))
     public: list[dict[str, Any]] = []

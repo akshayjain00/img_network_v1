@@ -8,17 +8,21 @@ import numpy as np
 
 def _seed(tmp: Path):
     (tmp / "data").mkdir()
-    np.save(tmp / "data" / "embeddings.npy",
-            np.array([[1, 0, 0], [0.8, 0.6, 0], [0.6, 0.8, 0]], dtype=np.float32))
-    rows = [{"image_id": "a", "relative_path": "A/a.jpg"},
-            {"image_id": "b", "relative_path": "B/b.jpg"},
-            {"image_id": "c", "relative_path": "C/c.jpg"}]
+    np.save(
+        tmp / "data" / "embeddings.npy",
+        np.array([[1, 0, 0], [0.8, 0.6, 0], [0.6, 0.8, 0]], dtype=np.float32),
+    )
+    rows = [
+        {"image_id": "a", "relative_path": "A/a.jpg"},
+        {"image_id": "b", "relative_path": "B/b.jpg"},
+        {"image_id": "c", "relative_path": "C/c.jpg"},
+    ]
     (tmp / "data" / "metadata.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
     (tmp / "data" / "embedding_index.json").write_text(json.dumps({"a": 0, "b": 1, "c": 2}))
 
 
 def _write_config(tmp: Path):
-    # Absolute folder paths so resolution is independent of main.py's project_root (= script dir, not cwd).
+    # Absolute paths: resolution is independent of main.py's project_root (= script dir, not cwd).
     cfg = (
         "paths:\n"
         f"  input_folder: {tmp / 'input_images'}\n"
@@ -31,14 +35,18 @@ def _write_config(tmp: Path):
 def _run(args, cwd):
     return subprocess.run(
         [sys.executable, str(Path(__file__).parents[1] / "main.py"), *args],
-        cwd=cwd, capture_output=True, text=True,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
     )
 
 
 def test_connections_cli_writes_json_exit0(tmp_path):
     _seed(tmp_path)
     _write_config(tmp_path)
-    r = _run(["--config", str(tmp_path / "config.yaml"), "connections", "--out", "conn.json"], tmp_path)
+    r = _run(
+        ["--config", str(tmp_path / "config.yaml"), "connections", "--out", "conn.json"], tmp_path
+    )
     assert r.returncode == 0, r.stderr
     assert json.loads((tmp_path / "data" / "conn.json").read_text())["connections"]
 
