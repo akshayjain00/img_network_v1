@@ -11,6 +11,7 @@ from tqdm import tqdm
 from src.device import resolve_device
 from src.extract_clip import embed_images, load_clip
 from src.extract_yolo import detect_objects, load_yolo
+from src.image_meta import read_captured_at, write_thumbnail
 from src.io_utils import (
     append_jsonl,
     atomic_write_json,
@@ -79,6 +80,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     paths = ensure_dirs(project_root, config)
     data_dir = paths["data_dir"]
     input_dir = paths["input_dir"]
+    viz_dir = paths["viz_dir"]
 
     logger = setup_logging(data_dir / "pipeline.log")
 
@@ -134,12 +136,15 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     failures: list[dict[str, Any]] = []
     valid_targets = []
     image_sizes: dict[str, tuple[int, int]] = {}
+    captured_at_map: dict[str, str | None] = {}
 
     for image in targets:
         try:
             with Image.open(image.path) as img:
                 rgb = img.convert("RGB")
                 image_sizes[image.image_id] = rgb.size
+                captured_at_map[image.image_id] = read_captured_at(img, image.path)
+                write_thumbnail(rgb, viz_dir / "thumbs" / f"{image.image_id}.jpg")
             valid_targets.append(image)
         except Exception as exc:
             record = state["images"][image.image_id]
@@ -254,6 +259,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
             "image_id": item.image_id,
             "filename": item.filename,
             "relative_path": item.relative_path,
+            "captured_at": captured_at_map.get(item.image_id),
             "width": width,
             "height": height,
             "clip_embedding_idx": -1,
