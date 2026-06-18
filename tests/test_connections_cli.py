@@ -59,6 +59,26 @@ def test_connections_cli_missing_embeddings_nonzero(tmp_path):
     assert r.returncode != 0
 
 
+def test_rating_cli_builds_instrument_exit0(tmp_path):
+    _seed(tmp_path)
+    _write_config(tmp_path)
+    r = _run(
+        [
+            "--config",
+            str(tmp_path / "config.yaml"),
+            "rating",
+            "--out",
+            "viz/rating.html",
+            "--log",
+            str(tmp_path / "gate_a_rating_log.csv"),
+        ],
+        tmp_path,
+    )
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "viz" / "rating.html").exists()
+    assert (tmp_path / "gate_a_rating_log.csv").exists()
+
+
 def test_preflight_cli_clean_exit0(tmp_path):
     (tmp_path / "input_images").mkdir()
     Image.new("RGB", (16, 16)).save(tmp_path / "input_images" / "a.jpg")

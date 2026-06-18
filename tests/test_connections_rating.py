@@ -1,4 +1,4 @@
-from src.connections.rating import build_rating_cards
+from src.connections.rating import build_rating_cards, render_rating_html
 from src.connections.types import Connection, Evidence, Metrics
 
 
@@ -41,3 +41,14 @@ def test_deterministic_under_seed():
     a = build_rating_cards(_arm("e", 15), _arm("n", 15), _arm("r", 15), seed=7)[0]
     b = build_rating_cards(_arm("e", 15), _arm("n", 15), _arm("r", 15), seed=7)[0]
     assert [c["anonymized_card_id"] for c in a] == [c["anonymized_card_id"] for c in b]
+
+
+def test_render_html_has_no_arm_or_score_leak(tmp_path):
+    pub, _key = build_rating_cards(_arm("e", 15), _arm("n", 15), _arm("r", 15), seed=7)
+    out = tmp_path / "viz" / "rating.html"
+    render_rating_html(pub, out)
+    html = out.read_text()
+    assert out.exists() and "card_" in html
+    for leak in ("naive", "random", "engine", "LEAKY", "score", '"arm"'):
+        assert leak not in html
+    assert "thumbs/" in html and "viz/thumbs/" not in html  # rewritten relative to viz/rating.html

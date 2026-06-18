@@ -269,6 +269,88 @@ def command_connections(config: dict, project_root: Path, top_k: int, seed: int,
     return 0
 
 
+def command_rating(config: dict, project_root: Path, seed: int, out: str, log: str | None) -> int:
+    import csv
+
+    from src.connections.arms import build_naive_arm, build_random_arm, naive_distinct_count
+    from src.connections.engine import build_connections
+    from src.connections.io import load_aligned
+    from src.connections.rating import build_rating_cards, render_rating_html
+    from src.connections.types import ConnectionParams
+
+    paths = ensure_dirs(project_root, config)
+    data_dir, viz_dir = paths["data_dir"], paths["viz_dir"]
+    embeddings, metadata = load_aligned(data_dir)
+    ids = [m["image_id"] for m in metadata]
+    params = ConnectionParams(seed=seed)
+    engine = build_connections(embeddings, metadata, params).connections[: params.top_k]
+    naive = build_naive_arm(ids, embeddings, metadata, params, k=params.top_k)
+    random_arm = build_random_arm(metadata, n=len(engine), seed=seed)
+    pub, key = build_rating_cards(engine, naive, random_arm, seed=seed)
+    out_path = Path(out) if Path(out).is_absolute() else viz_dir / "rating.html"
+    render_rating_html(pub, out_path)
+    atomic_write_json(data_dir / "rating_key.json", {"seed": seed, "key": key})
+    # committed rating-log scaffold (no image content): owner fills the 'rating' column blind
+    log_path = Path(log) if log else project_root / "gate_a_rating_log.csv"
+    if not log_path.exists():
+        with log_path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["anonymized_card_id", "arm", "rating", "timestamp"])
+            for row in key:
+                w.writerow([row["anonymized_card_id"], "", "", ""])  # arm blanked until reveal
+    print(
+        json.dumps(
+            {
+                "cards": len(pub),
+                "naive_distinct": naive_distinct_count(ids, embeddings, metadata, params),
+                "html": str(out_path),
+                "log": str(log_path),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def command_verdict(config: dict, project_root: Path, ratings_csv: str) -> int:
+    import csv
+
+    from src.connections.arms import compute_gate_a_verdict, naive_distinct_count
+    from src.connections.io import load_aligned
+    from src.connections.types import ConnectionParams
+
+    paths = ensure_dirs(project_root, config)
+    key = {
+        r["anonymized_card_id"]: r["arm"]
+        for r in load_json(paths["data_dir"] / "rating_key.json", {"key": []})["key"]
+    }
+    tally: dict[str, dict[str, int]] = {
+        a: {"valuable": 0, "wrong": 0} for a in ("engine", "naive", "random")
+    }
+    with open(ratings_csv, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            arm = key.get(row["anonymized_card_id"])
+            rating = (row.get("rating") or "").strip().lower()
+            if arm in tally and rating in ("valuable", "wrong"):
+                tally[arm][rating] += 1
+    embeddings, metadata = load_aligned(paths["data_dir"])
+    ids = [m["image_id"] for m in metadata]
+    naive_distinct = naive_distinct_count(ids, embeddings, metadata, ConnectionParams())
+    verdict = compute_gate_a_verdict(
+        engine_valuable=tally["engine"]["valuable"],
+        engine_wrong=tally["engine"]["wrong"],
+        naive_valuable=tally["naive"]["valuable"],
+        random_valuable=tally["random"]["valuable"],
+        naive_distinct_cards=naive_distinct,
+    )
+    print(
+        json.dumps(
+            {"tally": tally, "naive_distinct": naive_distinct, "verdict": verdict}, indent=2
+        )
+    )
+    return 0
+
+
 def command_preflight(config: dict, project_root: Path) -> int:
     from src.preflight import preflight_errors, scan_corpus
 
@@ -372,6 +454,18 @@ def build_parser() -> argparse.ArgumentParser:
     preflight_parser.set_defaults(
         handler=lambda args, config, root: command_preflight(config, root)
     )
+
+    rating_parser = subparsers.add_parser("rating", help="Build the blinded 3-arm rating instrument")
+    rating_parser.add_argument("--seed", type=int, default=7)
+    rating_parser.add_argument("--out", default="rating.html")
+    rating_parser.add_argument("--log", default=None)
+    rating_parser.set_defaults(handler=lambda args, config, root: command_rating(
+        config, root, seed=args.seed, out=args.out, log=args.log))
+
+    verdict_parser = subparsers.add_parser("verdict", help="Apply the pre-registered Gate-A margin")
+    verdict_parser.add_argument("--ratings", required=True, help="Path to the owner-filled rating-log CSV")
+    verdict_parser.set_defaults(handler=lambda args, config, root: command_verdict(
+        config, root, ratings_csv=args.ratings))
 
     return parser
 
