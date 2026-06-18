@@ -794,6 +794,7 @@ These get us from a verified engine to an actual A0 verdict on ~500 real photos.
 3. Thumbnail generation into `viz/thumbs/`; add `viz/thumbs/` + `viz/rating.html` to `.gitignore` (privacy).
 4. `mps` branch in BOTH `_resolve_device()` copies (`extract.py:31`, `search.py:13`).
 5. Cold-run extraction (model download + embed ~500); naive arm via `build_graph.build_similarity_edges`; random arm sampler; render `viz/rating.html`; do the blinded rating pass; apply the pre-registered margin (`engine ≥ random+2 AND > naive`; naive `<10` distinct → INCONCLUSIVE).
+6. **`load_aligned` data-integrity guard** (from Gate-A final whole-branch review — Important, non-blocking on clean data): `src/connections/io.py` `load_aligned` currently raises a bare `KeyError`/`IndexError` if a `metadata.jsonl` `image_id` is missing from `embedding_index.json` (or the index points outside `embeddings.npy`). On real ~500-photo `data/`, stale/partial state is plausible. Add a descriptive error matching the existing `command_status` validation (`main.py:114-125`) so the operator gets a readable message before the rating pass. (Belongs here with preflight; not a Gate-A engine blocker.)
 
 ## Self-Review
 
