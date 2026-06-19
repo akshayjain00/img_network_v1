@@ -1,7 +1,7 @@
 torch>=2.0.0
-transformers>=4.30.0
+transformers>=4.30.0,<5  # 5.x changed CLIPModel.get_image_features to return BaseModelOutputWithPooling, breaking extract_clip
 ultralytics>=8.0.0
-numpy>=1.24.0
+numpy>=1.24.0,<2  # numpy 2.x breaks the connections package / pinned env
 pillow>=10.0.0
 networkx>=3.1
 pyyaml>=6.0

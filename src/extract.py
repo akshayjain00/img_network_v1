@@ -8,8 +8,10 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 
+from src.device import resolve_device
 from src.extract_clip import embed_images, load_clip
 from src.extract_yolo import detect_objects, load_yolo
+from src.image_meta import read_captured_at, write_thumbnail
 from src.io_utils import (
     append_jsonl,
     atomic_write_json,
@@ -26,15 +28,6 @@ from src.io_utils import (
 )
 from src.schemas import ExtractionSummary, SCHEMA_VERSION
 from src.state import diff_state_vs_disk, load_state, save_state_atomic, scan_images
-
-
-def _resolve_device() -> str:
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
 
 
 def _clear_cuda_cache() -> None:
@@ -87,6 +80,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     paths = ensure_dirs(project_root, config)
     data_dir = paths["data_dir"]
     input_dir = paths["input_dir"]
+    viz_dir = paths["viz_dir"]
 
     logger = setup_logging(data_dir / "pipeline.log")
 
@@ -142,12 +136,15 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     failures: list[dict[str, Any]] = []
     valid_targets = []
     image_sizes: dict[str, tuple[int, int]] = {}
+    captured_at_map: dict[str, str | None] = {}
 
     for image in targets:
         try:
             with Image.open(image.path) as img:
                 rgb = img.convert("RGB")
                 image_sizes[image.image_id] = rgb.size
+                captured_at_map[image.image_id] = read_captured_at(img, image.path)
+                write_thumbnail(rgb, viz_dir / "thumbs" / f"{image.image_id}.jpg")
             valid_targets.append(image)
         except Exception as exc:
             record = state["images"][image.image_id]
@@ -167,7 +164,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     clip_ready_targets: list[Any] = []
 
     if valid_targets:
-        device = _resolve_device()
+        device = resolve_device()
         logger.info("Loading CLIP on device=%s", device)
         clip_context = retry_with_backoff(
             lambda: load_clip(config["models"]["clip"], device), logger
@@ -216,7 +213,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
     detections_map: dict[str, list[dict[str, Any]]] = {}
 
     if clip_ready_targets:
-        device = _resolve_device()
+        device = resolve_device()
         logger.info("Loading YOLO on device=%s", device)
         yolo_context = retry_with_backoff(
             lambda: load_yolo(config["models"]["yolo"], device), logger
@@ -262,6 +259,7 @@ def run_incremental_extraction(config: dict, project_root: Path) -> ExtractionSu
             "image_id": item.image_id,
             "filename": item.filename,
             "relative_path": item.relative_path,
+            "captured_at": captured_at_map.get(item.image_id),
             "width": width,
             "height": height,
             "clip_embedding_idx": -1,

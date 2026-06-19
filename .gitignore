@@ -11,6 +11,8 @@ data/
 viz/index.html
 viz/index_search.html
 viz/previews/
+viz/thumbs/
+viz/rating.html
 lib/
 
 # Model weights
