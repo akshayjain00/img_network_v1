@@ -1219,6 +1219,48 @@ Expected: JSON with per-arm tally + `verdict ∈ {INCONCLUSIVE, KILL, TUNE_ONCE,
 
 ---
 
+## Final Manual Verification (Task 9 completion gate — do NOT declare the A0 run complete until these pass)
+
+> Applicable items selected from the standard verification checklist. Items that don't apply to this project are listed at the end *with the reason*, so the exclusion is deliberate, not forgotten. Run all of these on the **real data in the dev environment** (the `.venv`), not synthetic fixtures — assume nothing is "done" until observed.
+
+- [ ] **Lint + type checks (green on the final tree):** `PATH="$(pwd)/.venv/bin:$PATH" make verify` → ruff check + `ruff format --check` + mypy all clean, exit 0.
+- [ ] **Full test suite + confirm the fixes landed:** the same `make verify` runs pytest (engine/io/cli/rating/device/image_meta/preflight/arms). Confirm GREEN **and** that the final-review fixes are present: rating arms are equal-N (`engine == naive == random` asserted in the rating CLI smoke) and same-folder suppression is mutation-pinned (`("a","d") not in pairs`).
+- [ ] **CLI commands work + payload matches the spec contract (on real data):** run each command on the cold-run artifacts and inspect output —
+  - `.venv/bin/python main.py preflight` → exit 0 (or non-zero with a clear HEIC/unrecognized message you then resolve); counts look sane vs the actual folder.
+  - `.venv/bin/python main.py connections --out connections.json` → exit 0; then verify `data/connections.json` conforms to spec §5.5:
+    ```bash
+    .venv/bin/python - <<'PY'
+    import json
+    d = json.load(open("data/connections.json"))
+    assert d["schema_version"] == "1.0", d["schema_version"]
+    assert d["status"] in ("ok", "no_bridges"), d["status"]
+    assert set(d["params"]) >= {"seed", "top_k", "bridge_low", "near_dup"}
+    for c in d["connections"]:
+        assert c["type"] == "bridge"
+        assert 0.0 <= c["score"] <= 1.0, c["score"]
+        assert set(c["representative_image_ids"]) <= set(c["member_image_ids"])
+        assert len(c["member_image_ids"]) >= 2
+        m = c["evidence"]["metrics"]
+        assert {"coherence", "surprise", "n_folders", "captured_at_span_days"} <= set(m)
+    print(f"OK: {len(d['connections'])} connections, status={d['status']}, schema valid")
+    PY
+    ```
+  - `.venv/bin/python main.py rating` → exit 0; printed JSON shows `engine == naive == random` (equal-N) plus `naive_distinct`; `viz/rating.html`, `data/rating_key.json`, and the log CSV all exist. (`verdict` is exercised after the owner rates — Step 8.)
+- [ ] **Render the rating instrument in a real browser (Playwright MCP):** open `file://<repo>/viz/rating.html` and verify —
+  - `browser_snapshot`: the expected number of card `<figure>`s render (3 arms × n);
+  - `browser_network_requests`: every `thumbs/*.jpg` returns 200 (broken thumbnails make cards unratable);
+  - `browser_console_messages`: zero errors;
+  - the live DOM contains **no blinding leak** — search the rendered text for `engine`/`naive`/`random`/`score`/`arm`/the real labels; none may appear (confirms §8 L8 holds in the actual artifact, not only the unit test).
+  - *Scope:* this is a render/blinding/asset check of the **Gate-A** instrument only. The full §8 L9 Playwright E2E (interaction, drill-down, a11y) is a **Gate-B** pre-condition and stays deferred — there is no production frontend yet.
+- [ ] **Run actual scenarios in the dev environment (real photos, not synthetic):** the cold-run extraction → connections → rating above ARE the real scenario. Also do the **Gate-0 eyeball** (Step 4) — visually inspect the top ~15 cross-folder pairs and a sample of `viz/thumbs/`; confirm thumbnails are the correct images and bridges are non-degenerate **before** building the full instrument.
+- [ ] **Manual verification (owner):** the owner blind-rates the 45 cards (Steps 6–7) — the irreducible human verification this spike exists for — then `verdict` (Step 8) applies the pre-registered margin. Spot-check that the un-blinding key maps a few cards back to their arms correctly after the reveal.
+
+**Not applicable to this project (excluded, with reason):**
+- *Deploy to Docker* — N/A: local single-user CLI spike; no container/image or deployment target.
+- *Run database migrations* — N/A: no database. Persistence is flat files (`embeddings.npy`, `metadata.jsonl`, `embedding_index.json`, `connections.json`); the only "schema" is the JSON `schema_version`, contract-checked in the CLI-payload step above.
+
+---
+
 ## Self-Review
 
 **1. Spec / seed coverage:**
