@@ -1,0 +1,103 @@
+"""Task 3: entity extractor seam — fixture-stubbed, no network/weights/API key.
+
+Tests inject canned ``vlm_fn``/``ocr_fn`` into ``extract_corpus``; the real
+cloud-VLM/OCR backends are never exercised here.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from src.connections.extract_entities import (
+    build_entity_record,
+    extract_corpus,
+    parse_ocr_response,
+    parse_vlm_response,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "a1"
+
+
+def _load(name: str):
+    with (FIXTURES / name).open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_ocr_drops_low_confidence():
+    raw = [
+        {"text": "PORTER", "conf": 0.9, "bbox": [0, 0, 1, 1]},
+        {"text": "blur", "conf": 0.3, "bbox": [0, 0, 1, 1]},
+    ]
+    assert [s["text"] for s in parse_ocr_response(raw, conf_floor=0.5)] == ["PORTER"]
+
+
+def test_vlm_garbage_returns_empty():
+    assert parse_vlm_response({"x": 1}) == [] and parse_vlm_response({}) == []
+
+
+def test_vlm_garbage_never_raises():
+    for bad in [None, [], "nonsense", 42, {"entities": "not-a-list"}, {"entities": [1, 2]}]:
+        assert parse_vlm_response(bad) == []  # type: ignore[arg-type]
+
+
+def test_build_record_merges_and_keeps_hallucination_verbatim():
+    rec = build_entity_record(
+        "img_007",
+        {"entities": ["red ceramic mug", "unicorn"]},
+        [{"text": "Grandma's Kitchen", "conf": 0.95, "bbox": [0, 0, 1, 1]}],
+    )
+    assert rec["image_id"] == "img_007"
+    assert {"red ceramic mug", "unicorn"} <= set(rec["entities"])
+    assert rec["ocr_text"][0]["text"] == "Grandma's Kitchen"
+
+
+def test_build_record_appends_ocr_text_to_entities():
+    rec = build_entity_record(
+        "img_001",
+        {"entities": ["mug"]},
+        [{"text": "Grandma's Kitchen", "conf": 0.95, "bbox": [0, 0, 1, 1]}],
+    )
+    assert "Grandma's Kitchen" in rec["entities"]
+
+
+def test_build_record_drops_low_conf_ocr_from_entities_and_spans():
+    rec = build_entity_record(
+        "img_002",
+        {"entities": ["mug"]},
+        [
+            {"text": "KEEP", "conf": 0.9, "bbox": [0, 0, 1, 1]},
+            {"text": "drop", "conf": 0.2, "bbox": [0, 0, 1, 1]},
+        ],
+    )
+    assert "KEEP" in rec["entities"]
+    assert "drop" not in rec["entities"]
+    assert [s["text"] for s in rec["ocr_text"]] == ["KEEP"]
+
+
+def test_extract_corpus_injectable_and_writes_jsonl(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "img_a.jpg").write_bytes(b"")
+    (data_dir / "img_b.png").write_bytes(b"")
+
+    vlm_payload = _load("vlm_sample.json")
+    ocr_payload = _load("ocr_sample.json")
+
+    def vlm_fn(_path: Path) -> dict:
+        return vlm_payload
+
+    def ocr_fn(_path: Path) -> list[dict]:
+        return ocr_payload
+
+    records = extract_corpus(data_dir, vlm_fn=vlm_fn, ocr_fn=ocr_fn, conf_floor=0.5)
+
+    assert [r["image_id"] for r in records] == ["img_a", "img_b"]
+    assert "unicorn" in records[0]["entities"]  # hallucination kept verbatim
+    assert "Grandma's Kitchen" in records[0]["entities"]  # high-conf OCR merged
+    assert "blur" not in records[0]["entities"]  # low-conf OCR dropped
+
+    out = data_dir / "entities.jsonl"
+    assert out.exists()
+    written = [json.loads(line) for line in out.read_text().splitlines() if line.strip()]
+    assert [r["image_id"] for r in written] == ["img_a", "img_b"]

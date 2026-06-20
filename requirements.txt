@@ -14,3 +14,4 @@ spacy>=3.7,<4  # tag lemmatization; also: python -m spacy download en_core_web_s
 click>=8.1  # spaCy imports click at module load; modern typer no longer declares it
 # umap-learn>=0.5  # OPTIONAL clustering fallback only (ABI-fragile under numpy<2)
 # ocrmac>=1.0 ; sys_platform == 'darwin'  # OPTIONAL Apple Vision OCR (macOS-only)
+# anthropic>=0.40  # OPTIONAL A1-validation VLM
