@@ -75,24 +75,44 @@ def test_build_record_drops_low_conf_ocr_from_entities_and_spans():
     assert [s["text"] for s in rec["ocr_text"]] == ["KEEP"]
 
 
-def test_extract_corpus_injectable_and_writes_jsonl(tmp_path: Path):
+def test_extract_corpus_enumerates_via_manifest_and_writes_jsonl(tmp_path: Path):
+    # A0 manifest: rows carry the A0 image_id + relative_path (NOT a file stem).
     data_dir = tmp_path / "data"
+    input_dir = tmp_path / "input_images"
     data_dir.mkdir()
-    (data_dir / "img_a.jpg").write_bytes(b"")
-    (data_dir / "img_b.png").write_bytes(b"")
+    manifest = [
+        {"image_id": "img_e7323f3e77b8b119_54018465", "relative_path": "2023-12/a.jpg"},
+        {"image_id": "img_031b1d6396c63456_a49e701e", "relative_path": "2024-02/b.png"},
+    ]
+    (data_dir / "metadata.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in manifest) + "\n", encoding="utf-8"
+    )
+    for row in manifest:
+        img_path = input_dir / row["relative_path"]
+        img_path.parent.mkdir(parents=True, exist_ok=True)
+        img_path.write_bytes(b"")  # stub backends take a path, not bytes
 
     vlm_payload = _load("vlm_sample.json")
     ocr_payload = _load("ocr_sample.json")
 
-    def vlm_fn(_path: Path) -> dict:
+    seen_paths: list[Path] = []
+
+    def vlm_fn(path: Path) -> dict:
+        seen_paths.append(path)
         return vlm_payload
 
     def ocr_fn(_path: Path) -> list[dict]:
         return ocr_payload
 
-    records = extract_corpus(data_dir, vlm_fn=vlm_fn, ocr_fn=ocr_fn, conf_floor=0.5)
+    records = extract_corpus(data_dir, input_dir, vlm_fn=vlm_fn, ocr_fn=ocr_fn, conf_floor=0.5)
 
-    assert [r["image_id"] for r in records] == ["img_a", "img_b"]
+    # image_id is the MANIFEST id (reused verbatim), in manifest order — not a stem.
+    assert [r["image_id"] for r in records] == [
+        "img_e7323f3e77b8b119_54018465",
+        "img_031b1d6396c63456_a49e701e",
+    ]
+    # backends were called with images resolved under input_dir / relative_path.
+    assert seen_paths == [input_dir / "2023-12/a.jpg", input_dir / "2024-02/b.png"]
     assert "unicorn" in records[0]["entities"]  # hallucination kept verbatim
     assert "Grandma's Kitchen" in records[0]["entities"]  # high-conf OCR merged
     assert "blur" not in records[0]["entities"]  # low-conf OCR dropped
@@ -100,4 +120,7 @@ def test_extract_corpus_injectable_and_writes_jsonl(tmp_path: Path):
     out = data_dir / "entities.jsonl"
     assert out.exists()
     written = [json.loads(line) for line in out.read_text().splitlines() if line.strip()]
-    assert [r["image_id"] for r in written] == ["img_a", "img_b"]
+    assert [r["image_id"] for r in written] == [
+        "img_e7323f3e77b8b119_54018465",
+        "img_031b1d6396c63456_a49e701e",
+    ]

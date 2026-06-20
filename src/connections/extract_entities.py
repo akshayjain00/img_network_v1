@@ -27,12 +27,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.connections.a1_types import EntityRecord, OcrSpan
-from src.io_utils import atomic_write_jsonl
+from src.io_utils import atomic_write_jsonl, read_jsonl
 
 VlmFn = Callable[[Path], dict[str, Any]]
 OcrFn = Callable[[Path], list[dict[str, Any]]]
 
-_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
+_METADATA_FILENAME = "metadata.jsonl"
 _ENTITIES_FILENAME = "entities.jsonl"
 
 # Validation-only real backend constants.
@@ -113,16 +113,20 @@ def build_entity_record(
 
 def extract_corpus(
     data_dir: Path,
+    input_dir: Path,
     *,
     vlm_fn: VlmFn,
     ocr_fn: OcrFn,
     conf_floor: float = 0.5,
 ) -> list[EntityRecord]:
-    """Run the (injected) VLM+OCR backends over every image in ``data_dir``.
+    """Run the (injected) VLM+OCR backends over the A0 manifest's images.
 
-    Impure orchestrator: discovers image files in ``data_dir`` (sorted by name
-    for determinism), derives ``image_id`` from the file stem, and builds one
-    ``EntityRecord`` per image via the injected ``vlm_fn``/``ocr_fn``. The
+    Impure orchestrator: enumerates images via the A0 manifest
+    ``data_dir / 'metadata.jsonl'`` (in manifest order, deterministic), resolves
+    each image at ``input_dir / row['relative_path']``, and builds one
+    ``EntityRecord`` per row via the injected ``vlm_fn``/``ocr_fn``. The record's
+    ``image_id`` is REUSED VERBATIM from the manifest row (never recomputed) so
+    it joins to A0's clusters/embeddings downstream (Task 8 feasibility). The
     records are written to ``data_dir / 'entities.jsonl'`` via the atomic JSONL
     writer and also returned.
 
@@ -130,13 +134,12 @@ def extract_corpus(
     cloud/OCR backends are never called here.
     """
     data_dir = Path(data_dir)
-    images = sorted(
-        p for p in data_dir.iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_SUFFIXES
-    )
+    input_dir = Path(input_dir)
     records: list[EntityRecord] = []
-    for image_path in images:
+    for row in read_jsonl(data_dir / _METADATA_FILENAME):
+        image_path = input_dir / row["relative_path"]
         record = build_entity_record(
-            image_path.stem,
+            row["image_id"],
             vlm_fn(image_path),
             ocr_fn(image_path),
             conf_floor=conf_floor,
