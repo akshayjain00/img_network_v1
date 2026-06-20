@@ -1,8 +1,8 @@
 # A1 Design — "Recurring-Entity Bridges" (the wedge-testing pass)
 
 **Date:** 2026-06-20
-**Status:** DESIGN — hardening loop in progress (Loop 1 applied)
-**Supersedes:** spec `2026-06-19-img-network-hidden-connections-spike-design.md` §5.4 (surprise formula) and its entity-detection plan (YOLO/COCO-80, CLIP text-probe). Keeps §5.1/§5.3 clustering as the *context substrate* (see §3.7 inherited-vs-replaced table).
+**Status:** DESIGN — hardening loop in progress (Loops 1–2 applied)
+**Supersedes:** spec `2026-06-19-img-network-hidden-connections-spike-design.md` §5.4 (surprise formula) and its entity-detection plan (YOLO/COCO-80, CLIP text-probe). Keeps §5.1/§5.3 clustering as the *context substrate* (see §3.7).
 **Source context:** `docs/superpowers/gate-a-verdict.md`, `/private/tmp/img_network-handoff-A1-brainstorm-2026-06-20.md`
 **Decision log:** §13. **Verification plan:** §12.
 
@@ -10,277 +10,292 @@
 
 ## 1. Why this spike exists (the problem A0 left unsolved)
 
-A0 did **not** test the product wedge. It validated only that *CLIP-cosine cross-folder pairing beats random* — a retrieval baseline. The surprise term was **inert by construction**, not weakly supported:
+A0 did **not** test the product wedge. It validated only that *CLIP-cosine cross-folder pairing beats random* — a retrieval baseline. The surprise term was **inert by construction**:
 
-- All 15 engine bridges had `surprise = 1.0`, `n_folders = 2`, `score == coherence` exactly → the engine arm was **byte-identical to naive cosine**.
-- Folder-entropy is algebraically pinned at `1.0` for any 2-member/2-folder pair, so even a faithful implementation outputs `1.0` at that cardinality.
-- The A0 corpus bucketed folders = EXIF capture-month, making folder-entropy and time-entropy **perfectly collinear** (`mean(x,x) = x`).
-- The result was fragile besides: single rater (owner, own photos), 15-vs-**random**, Fisher p=0.169, 95% CI straddled zero, **2 rating-flips from KILL**, binding gate on **2 singleton themes**, **2 hub photos anchoring 8/15** bridges.
+- All 15 engine bridges had `surprise = 1.0`, `n_folders = 2`, `score == coherence` exactly → engine arm **byte-identical to naive cosine**.
+- Folder-entropy is algebraically pinned at `1.0` for any 2-member/2-folder pair.
+- Folders = EXIF capture-month → folder-entropy and time-entropy **perfectly collinear** (`mean(x,x)=x`).
+- Fragile besides: single rater (owner, own photos), 15-vs-**random**, Fisher p=0.169, CI straddled zero, **2 flips from KILL**, gate on **2 singleton themes**, **2 hub photos anchoring 8/15** bridges.
 
-**Carried into A1:** the wedge is *unbuilt, not disproven*. Naive cosine is the **baseline-to-beat**; random is dead. Organizational-schema entropy is independently a **weak standalone signal** (a "blurry photos" set spanning everything scores maximal surprise). A1 must avoid recreating *any* of these failure modes — §10 lists each and where it is closed.
+**Carried into A1:** the wedge is *unbuilt, not disproven*. Naive cosine is the **baseline-to-beat**; random is dead. Organizational-schema entropy is a **weak standalone signal**. A1 must avoid recreating *any* of these failure modes — §10 maps each to where it is closed. **Two A0 failure shapes recur and must be watched:** *inert-by-construction* (a metric that cannot vary) and *unsatisfiable-by-construction* (a gate that cannot pass) — Loop 2 caught the latter hiding in the statistics.
 
 ## 2. The wedge (what we are actually testing)
 
 > A **hidden connection** is a **rare entity** that recurs across **embedding-distant contexts.**
 
-The "whoa" is *"this thing ties together these unrelated parts of my life"* (e.g. *"your red ceramic mug connects 'office 2018' and 'grandma's kitchen 2024'"*). This is the **inter-cluster bridge** anchored on a **recurring entity** — chosen over (a) cluster-scoring entropy, (b) single boundary-spanning photos, (c) anomalous cross-cluster pairs, because the entity bridge is furthest from the near-dup failure: two bridged photos can be visually unalike and still connected.
+The "whoa" is *"this thing ties together unrelated parts of my life"* (e.g. *"your red ceramic mug connects 'office 2018' and 'grandma's kitchen 2024'"*). The **inter-cluster bridge** anchored on a **recurring entity** — furthest from the near-dup failure (two bridged photos can be visually unalike).
 
-**Entity scope for A1:** **objects + places + OCR-text entities first; faces deferred** (§9). **Gate-eligibility is restricted to *identity-meaningful* entities** (proper nouns, OCR-derived place/brand/event names, and distinctive instances) — see §3.5: generic-noun bridges are *computed and reported* but are not PASS-eligible without a same-instance check, because string identity on a generic noun ("mug") false-merges different physical objects.
+**Entity scope:** **objects + places + OCR-text entities first; faces deferred** (§9). **Gate-eligibility is restricted to *identity-meaningful* entities** (proper nouns, OCR-derived place/brand/event names, distinctive instances) — §3.5: generic-noun bridges are computed and reported but not PASS-eligible (string identity on "mug" false-merges different objects).
 
 ## 3. Surprise — the new mechanism
 
 ### 3.1 The unit: the canonical entity
-`df(e)` and all bridge math are computed over a **canonical entity**, not a raw VLM tag (see §3.6 + the canonicalizer stage in §4). Raw open-vocab tags fragment the same object across strings (`mug`/`cup`/`coffee mug`), which would silently collapse `rarity` and destroy bridges.
+`df(e)` and all bridge math run over a **canonical entity** (§3.6), not a raw VLM tag — raw open-vocab tags fragment the same object across strings (`mug`/`cup`/`coffee mug`), collapsing `rarity` and destroying bridges.
 
-### 3.2 Formula (normalized; frozen numerics)
-For a canonical entity `e` observed across the CLIP-embedding context clusters in which it appears:
-
+### 3.2 Formula (normalized; FIXED theoretical bounds)
 ```
-df(e)               = # photos containing e (after canonicalization)
-rarity(e)           = −log( df(e) / N_photos )
+df(e)               = # photos containing e (after canonicalization), df ≥ 2
+rarity(e)           = −log( df(e) / N_photos )                         # ∈ [0, log N]
 context_distance(e) = mean pairwise COSINE distance between the centroids
-                      of the DISTINCT clusters in which e appears        # ∈ [0,2]
+                      of the DISTINCT clusters in which e appears      # ∈ [0, 2]
 
-# per-candidate-pool min-max normalization so neither term dominates by scale:
-rarity_norm(e)      = (rarity(e)      − min_r) / (max_r − min_r)         # ∈ [0,1]
-dist_norm(e)        = (context_distance(e) − min_d) / (max_d − min_d)    # ∈ [0,1]
-surprise(e)         = round( rarity_norm(e) × dist_norm(e), 6 )          # ∈ [0,1]
+# FIXED theoretical-bound normalization — run-invariant, outlier-immune, no fitted denominator:
+rarity_norm(e)      = rarity(e) / log(N_photos)                        # ∈ [0,1]
+dist_norm(e)        = context_distance(e) / 2                          # ∈ [0,1]
+surprise(e)         = round( rarity_norm(e) × dist_norm(e), 6 )        # ∈ [0,1]
 ```
+`rarity` is the IDF / *unexpectedness* axis; `context_distance` the anti-near-dup axis; the product matches *serendipity = unexpectedness × relevance* (Adamopoulos & Tuzhilin 2014; arXiv:2308.06368).
 
-`rarity` is the IDF / *unexpectedness* axis; `context_distance` is the anti-near-dup axis; the product matches the validated *serendipity = unexpectedness × relevance* form (Adamopoulos & Tuzhilin 2014; arXiv:2308.06368). **Min-max prevents the A0-analogue collapse** where an unbounded `rarity` (~6.9 at df=1) swamps a bounded `context_distance` and the ranking degenerates to "rarest tag."
+**Fixed bounds are mandatory (NOT per-pool min-max).** Per-pool min-max makes the same physical bridge score differently across runs — silently voiding the §3.3 frozen-percentile rule, §3.8 spread probe, §5.7 novelty probe, and §12.4 config hash, all of which assume a **stable surprise scale** — and one `df=2` singleton would rescale the pool, re-creating the A0 "rarest-tag dominates" collapse. Fixed bounds also remove the divide-by-zero on degenerate/single-candidate pools. *(Within-pool rank may be reported as a non-frozen diagnostic only.)*
 
-### 3.3 Degeneracy floors (pre-registered, frozen before rating)
-- `df(e) ≥ 2` (so `−log` never sees df=1);
-- **common-entity ceiling:** suppress any `e` with `df(e) ≥ 0.1·N` (kills `sky`/`hand`/`person` regardless of spread);
-- entity appears in **≥2 distinct clusters**, each participating cluster has **≥3 members**;
-- **PASS-eligibility** additionally requires **≥3 distinct participating clusters** *or* a 2-cluster bridge whose centroid distance exceeds the pre-registered **Pth percentile** of the global inter-cluster distance distribution (closes the 2-cluster/over-split near-dup re-entry, §10);
-- **MMR set-diversity** (§3.4) so the surfaced set is not dominated by one cluster-pair or hub photo.
+### 3.3 Degeneracy floors (pre-registered, frozen)
+- `df(e) ≥ 2`; **common-entity ceiling:** suppress `df(e) ≥ 0.1·N` (evaluated on the **frozen corpus only**, §6.1) — kills `sky`/`hand`/`person`;
+- entity in **≥2 distinct clusters**, each participating cluster **≥3 members**;
+- **PASS-eligibility** additionally requires **≥3 distinct participating clusters** *or* a 2-cluster bridge whose centroid distance exceeds the **Pth percentile of the RATER corpus's own inter-centroid distribution**, where rank **P (e.g. 80th) is frozen on the tuning slice** (a rank is scale-free and leaks no per-bridge value, so realizing the cutoff on the rater corpus is a documented §12.4 exception); closes 2-cluster/over-split near-dup re-entry (§10);
+- **MMR set-diversity** (§3.4) so the surfaced set is not dominated by one cluster-pair/hub photo.
 
 ### 3.4 Diversity re-rank (MMR; both arms)
-`next = argmax_i [ λ·surprise(i) − (1−λ)·max_{j∈S} sim(i,j) ]`, `λ=0.5`, `sim` = Jaccard/cosine over a per-bridge binary **entity-overlap** vector (directly penalizes bridges sharing a hub entity — the A0 2-hubs→8/15 failure). Hand-implemented (~20 lines numpy; LangChain's `maximal_marginal_relevance` is the reference — **not** added as a dep). **DPP rejected** for A1 (O(N³); no maintained lib; identical to greedy MMR at 5–30 candidates). MMR + hub-dedup are applied to **both** arms so the naive baseline is fair, not a strawman.
+`next = argmax_i [ λ·surprise(i) − (1−λ)·max_{j∈S} sim(i,j) ]`, `λ=0.5`, `sim` = Jaccard/cosine over a per-bridge binary **entity-overlap** vector (penalizes hub-entity sharing — the A0 2-hubs→8/15 failure). Hand-implemented (~20 lines numpy; LangChain reference, **not** a dep). **DPP rejected** (O(N³); ≈ greedy MMR at 5–30 candidates). MMR + hub-dedup applied to **both** arms (fair baseline).
 
 ### 3.5 Entity-identity rule (false-merge defense; pre-registered)
-Canonicalization (§3.6) fixes *fragmentation* but **not** *false-merge* (your mug vs a stranger's mug share the string "mug"). For A1 the gate is therefore restricted to entities where string/text identity is meaningful: **proper nouns, OCR-derived text (place/brand/event names), and visually-distinctive instances.** Generic-noun object bridges are computed and reported (stratified by provenance, §8) but are **not PASS-eligible** unless a visual same-instance check is added (deferred). **[Decided Loop 1: the gate is scoped to identity-meaningful entities.]**
+Canonicalization (§3.6) fixes *fragmentation*, not *false-merge* (your mug vs a stranger's mug). The gate is restricted to entities where text identity is meaningful: **proper nouns, OCR-derived text, visually-distinctive instances.** Generic-noun bridges are computed and reported (provenance-stratified, §8) but **not PASS-eligible** without a visual same-instance check (deferred). **[Decided Loop 1: gate scoped to identity-meaningful entities.]**
 
-### 3.6 Canonicalizer (lightweight for the spike)
-Run offline on the frozen manifest **before** any `df`/bridge math: (1) string-normalize + spaCy lemmatize (plural→singular); (2) `rapidfuzz` dedup (ratio ≥90 → most-common form). **Embedding-synonym clustering** (`sentence-transformers` all-MiniLM-L6-v2 → small HDBSCAN over the tag vocab) is **optional/deferred** — the §3.5 scoping reduces the synonym-merge burden for the gate. Canonicalization is deterministic and produces a **candidate canonical map**, which then receives a **human review/override pass before freeze** (**[Decided Loop 1:** higher precision over speed**]**); the approved map is frozen with the config hash. The review happens on the **tuning slice only** (§12.4) so it cannot leak rater-corpus content.
+### 3.6 Canonicalizer (lightweight; bounded review)
+Offline on the frozen manifest **before** any `df`/bridge math: (1) string-normalize + spaCy lemmatize; (2) `rapidfuzz` dedup (ratio ≥90 → most-common form). Embedding-synonym clustering is **cut** (§9 — §3.5 scoping + rapidfuzz cover the gate-eligible subset). Produces a **candidate canonical map** that receives a **human review/override before freeze** (**[Decided Loop 1:** precision over speed**]**) on the **tuning slice only** (§12.4). **The review is bounded** to only canonical forms that can drive a **PASS-eligible** bridge (identity-meaningful, df≥2, clearing cluster floors — tens, not hundreds); the non-eligible long tail is auto-canonicalized unreviewed. The merge rule is **mechanical/pre-registered** (merge only exact-instance synonyms), not taste-driven — neutralizing the forking-paths and time-bottleneck risks. The approved map freezes with the config hash.
 
 ### 3.7 Inherited vs replaced (clustering substrate)
 | From old §5.1/§5.3 | A1 status |
 |---|---|
-| `theme_cluster` (≥3 members) | **kept** as the context substrate; params re-specified in §4 (UMAP→HDBSCAN, `leaf`) |
-| folder-entropy / time-entropy surprise (§5.4) | **replaced** by §3.2; the old code paths must not be invoked |
-| `recurring_object` | **subsumed** by the entity bridge (now VLM open-vocab, not YOLO) |
+| `theme_cluster` (≥3 members) | **kept** as the context substrate; params re-specified in §4 (HDBSCAN-first; UMAP only on fallback) |
+| folder/time-entropy surprise (§5.4) | **replaced** by §3.2; old code paths must not be invoked |
+| `recurring_object` | **subsumed** by the entity bridge (VLM open-vocab, not YOLO) |
 The §3.3 floors **override** any conflicting inherited threshold.
 
 ### 3.8 Minimum-spread feasibility check (A0-probe analogue)
-Before freezing, compute and report the **empirical inter-centroid distance distribution** on the real corpus. Pre-register a **minimum spread** below which `context_distance` is declared inert and the wedge re-scoped — the direct analogue of the A0 feasibility probe that caught `surprise≡1.0`.
+Compute the **empirical inter-centroid distance distribution on the rater corpus** (the same distribution §3.3's percentile is realized against). Pre-register a **minimum spread** below which `context_distance` is declared inert and the wedge re-scoped. Runs inside the **feasibility pre-gate (§6.1)** — before any scorer/instrument is built.
 
 ## 4. Pipeline (components, interfaces, dependencies)
 
 | Unit | Input → Output | Depends on | Test seam | Reuse |
 |---|---|---|---|---|
-| **Entity extractor** | image → `{entities:[str], ocr_text:[str]}` (frozen JSON) | VLM (val: cloud; prod: local) + Apple Vision OCR | golden manifest fixture | new |
-| **Tag canonicalizer** | raw entities → `canonical_entity` | spaCy + rapidfuzz (+ST optional) | golden vocab fixture | new |
+| **Entity extractor** | image → `{entities:[str], ocr_text:[{text,conf,bbox}]}` (frozen JSON) | VLM (val: cloud; prod: local) + `ocrmac` (Apple Vision, macOS-only) | golden manifest fixture (canned OCR JSON) | new |
+| **Tag canonicalizer** | raw entities → `canonical_entity` (+ bounded review) | spaCy + rapidfuzz | golden vocab fixture | new |
 | **Embedder** | image → CLIP vector (L2-normed) | A0 code | deterministic vectors | `src/extract_clip.py`, `src/device.py` |
-| **Context clusterer** | vectors → clusters (≥3 members) | `UMAP(n_components=5, metric=cosine, min_dist=0, random_state=SEED)` → `sklearn.cluster.HDBSCAN(min_cluster_size=3, min_samples=1, cluster_selection_method='leaf', allow_single_cluster=False)` | determinism + ≥3-cluster fixture | `src/connections/io.py::load_aligned` |
-| **Bridge detector** | `(entity→images)` + `(image→cluster_id)` maps → candidate bridges | detector takes **plain-data maps** (unit-testable w/ no live clustering) | hand-built fixture | new |
+| **Context clusterer** | vectors → clusters (≥3 members) | `sklearn.cluster.HDBSCAN(min_cluster_size=3, min_samples=1, cluster_selection_method='leaf', allow_single_cluster=False)` on **L2-normed CLIP (or PCA-50d)**; **UMAP(5d,cosine,min_dist=0,random_state=SEED) only if the no-UMAP partition fails the §6 diversity / §3.8 spread floor** (UMAP is ABI-fragile under `numpy<2` → PCA fallback) | determinism + ≥3-cluster fixture | `src/connections/io.py::load_aligned` |
+| **Bridge detector** | `(entity→images)` + `(image→cluster_id)` maps → candidate bridges | plain-data maps (unit-testable, no live clustering) | hand-built fixture | new |
 | **Surprise scorer** | bridge → `surprise` (§3.2) | scorer | exact-number + property tests | new (model-free) |
 | **Diversity re-ranker** | scored bridges → MMR set | §3.4 | A0-failure fixture | new |
-| **Card builder** | bridge → blinded card (`{card_id, thumbnail_paths}`) | format parity w/ naive arm | leak/parity tests | `src/connections/rating.py` |
+| **Card builder** | bridge → blinded card (`{card_id, gold_trial, thumbnail_paths}`) + display-only label (§5.1) | format parity w/ naive arm | leak/parity tests | `src/connections/rating.py` |
 
-Clustering deps (`umap-learn`, `scikit-learn≥1.3`) and canonicalizer deps (`spacy`+`en_core_web_sm`, `rapidfuzz`) are added to `requirements.txt` and **re-verified to install under the `numpy<2` / `transformers<5` pins** before the scoring path relies on them. The scoring path stays **model-free** (asserted by import guard, §12.1). The engine is exposed via the existing `connections` CLI subcommand **before** any rating UI (§12.6).
+**Deps** (added to `requirements.txt`, re-verified under `numpy<2`/`transformers<5` before the scoring path relies on them): `scikit-learn≥1.3` (native HDBSCAN), `spacy`+`en_core_web_sm`, `rapidfuzz`; `umap-learn` only if the UMAP fallback is needed. **`statsmodels≥0.14`** (GEE secondary + Wilson) → **requirements-dev** (verdict path is test-only/model-free); `scipy` already present (binomtest + Cohen's h); **`pingouin` not used**. **OCR = `ocrmac`** (thin pyobjc wrapper over Apple Vision `VNRecognizeTextRequest`) → frozen `{ocr_text, ocr_conf, ocr_bbox}`, confidence floor (drop `conf<0.5`) in frozen config; `ocrmac`+`pyobjc-framework-Vision` are a **darwin-only optional extra** (macOS-only, §7); the §12.2 extractor test feeds a **canned OCR JSON fixture** so `make verify` stays cross-platform. Scoring path stays **model-free** (§12.1); engine exposed via the `connections` CLI **before** any rating UI (§12.6).
 
 ## 5. Experiment — engine vs naive, 2AFC head-to-head
 
 ### 5.1 Unit of analysis & pairing
-- **One comparison = the unit.** (Delete A0's "per arm" — forced-choice has a single comparison set.)
-- **Matched pairing:** each comparison pairs an engine bridge with a naive cosine-neighbour group **seeded from the same anchor photo** (or matched on cluster/recency), holding photo-attractiveness constant. Document handling of unmatched leftovers.
-- **Card parity (mandatory):** identical fixed photo count per card; a **one-line label for the naive group too** (its dominant shared tag) so label *style* is not an arm tell; blinded public view exposes only `{card_id, thumbnail_paths}`.
+- **One comparison = the unit.** All raters rate the **same frozen set of `N_c` comparisons** (fully crossed) — §5.3.
+- **Matched pairing (no shared image):** each comparison pairs an engine bridge with a naive cosine-neighbour group matched on **cluster/recency/aesthetic attractiveness — NOT identity**; **no `image_id` may appear in both cards** of a comparison (a shared anchor is a structural arm tell the key-only parity test misses). Unmatched leftovers are non-counting.
+- **Card parity (mandatory):** identical fixed photo count per card; the naive label is produced by a **display-only, post-ranking labeling pass applied IDENTICALLY to both arms** (mode of per-image canonical entities) that **never feeds the naive ranking** (which stays cosine-only, §5.6.2) — same-shape labels, no confound leak; blinded public view exposes only `{card_id, thumbnail_paths}`.
 
 ### 5.2 Raters & blinding
 - **≥3 raters incl. ≥1 non-photographer**, **blind to the hypothesis and to which arm is the engine.**
-- **Owner excluded** from rating his own library (or owner ratings segregated/down-weighted, results reported with and without owner).
-- **Blinding-leak safeguard:** arm + left/right order generated under a **recorded seed**; un-blinding key stored separately, never displayed during rating; if exposed before ratings lock, **re-blind under a fresh seed** (full re-permute) per `scripts/reblind_rating.py`.
-- **Post-rating manipulation check:** "which card was the engine?" — if guess accuracy ≫ 50% (pre-registered bound), blinding failed → gate **void**.
+- **Owner excluded** from rating his own library (or owner ratings segregated/down-weighted; results reported with and without owner).
+- **Blinding-leak safeguard:** arm + left/right order under a **recorded seed**; un-blinding key stored separately, never displayed; if exposed before ratings lock, **re-blind under a fresh seed** per `scripts/reblind_rating.py`.
+- **Post-rating manipulation check:** "which card was the engine?" computed on **real comparisons only** (gold excluded); if guess accuracy **≥70% (pre-registered)** → blinding failed → gate **void**.
+- **Recruitment (parallel workstream, started now):** over-recruit to **4–5 raters, kept ODD** (tie-free majority vote) to survive attrition; blinding brief + gold instructions written up front; a **2-rater run is a non-gating pilot, never a PASS.**
 
-### 5.3 Statistics (rater-aware; corrects A0 pseudoreplication)
-- **Primary:** aggregate each rater to their **own** engine win-rate (unit = rater), then **permutation/sign test** the mean vs 50% (`scipy.stats.permutation_test`). Pooling R×N comparisons as independent draws is pseudoreplication and is **forbidden**.
-- Report **Wilson** 95% CI (`statsmodels … proportion_confint(method='wilson')`), **Cohen's h**, and inter-rater **κ** (Fleiss'/Cohen's) + per-comparison split.
-- **MDE honesty:** at n≈40 the detectable win-rate is ~65% (Cohen's h ~0.30); a 58% result at p=0.08 is **INCONCLUSIVE, not a fail.**
-- GLMM `~ arm + (1|rater_id) + (1|pair_id)` noted as the Gate-B upgrade if rater count grows (near-saturated at 3 raters × ~15 comps).
+### 5.3 Statistics (comparison-level; satisfiable AND valid)
+The Loop-1 rater-level permutation was **unsatisfiable by construction** (two-sided p-floor 0.25 at 3 raters, 0.0625 at 5; `p<0.05` needs ≥6 unanimous raters) — A0's "inert by construction" mirrored. Corrected design:
+- **Fully crossed:** all raters rate the same frozen `N_c` comparisons; collapse the (odd-numbered) ratings per comparison to **one Bernoulli by majority vote** (odd R → no ties). The **comparison is the unit** → no pseudoreplication.
+- **PRIMARY:** exact two-sided binomial on engine-majority-wins — `scipy.stats.binomtest(k, N_c, 0.5)`. Satisfiable: `p<0.05` at **21/30 (70%)** or **27/40 (68%)** — reachable for a real effect.
+- **SECONDARY/confirmatory:** population-averaged **GEE logistic** on the long (rater×comparison) table, `family=Binomial`, **exchangeable correlation clustered BY `comparison_id`** (`statsmodels.genmod.GEE`) — comparison is the resampling unit (clustering by *rater* explodes the design effect → **forbidden**). Agrees with the binomial as `N_c` grows.
+- **Diagnostic only:** per-rater win-rates, **Wilson** CI (`statsmodels … proportion_confint(method='wilson')`), Cohen's h, Fleiss' κ.
+- **MDE (binomial):** at `N_c=30` the gate fires ~70% majority win-rate; ~58% is **INCONCLUSIVE, not a fail.**
+- Rater-level permutation becomes viable **only at ≥6 raters** (promotable then). *(Optional pre-registered robustness: a Jeffreys beta-binomial rule — PASS iff `P(θ>0.5 | wins)≥0.975` — fires at the same ~70% thresholds and degrades more gracefully at small `N_c`.)*
 
 ### 5.4 Power floor (no underpowered formal PASS)
-- N is sized from a pre-declared **minimum-interesting win-rate (≈60–62% → ~85–190 comparisons)**, not a round count.
-- A **hard minimum N** is pre-committed; below it A1 does **not** run the formal gate — **[Decided Loop 1: enlarge the corpus first]**; a smaller run may only be reported as an explicitly **non-gating pilot**, never a PASS. Unlocking Gate B is conditional on hitting the powered N **at the frozen §3 floors** — never on an exploratory p-value. **Re-tuning §3 floors to hit N is forbidden.**
+- Sized in **comparisons `N_c`** (the "85–190" figure is deleted — it wrongly assumed independent draws). Pre-register **`N_c ≥ 30`** at a **minimum-interesting majority win-rate ≈70%** (raise to 40+ if yield allows margin).
+- A **hard minimum `N_c`** is pre-committed; below it A1 does **not** run the formal gate — **[Decided Loop 1: enlarge the corpus first]** up to a **pre-registered maximum corpus/effort bound (§6.1)**; a smaller run is an explicitly **non-gating pilot**, never a PASS. Gate-B unlock is conditional on hitting `N_c` **at the frozen §3 floors** — never an exploratory p-value. **Re-tuning §3 floors to hit `N_c` is forbidden.**
 
 ### 5.5 Discrimination control (replaces the inoperative 2AFC "ceiling")
-In forced-choice, naive win-rate = 1 − engine win-rate, so "naive wins too often" cannot detect instrument failure. Instead: seed **K pre-registered gold pairs** (obviously-good engine card vs obviously-trivial near-dup naive card); **VOID only if raters fail to pick the good card on ≥X% of gold trials.** Pin K, X, and gold construction before any rating. **Naive winning the *real* comparisons is a KILL, never a void.**
+In forced-choice, naive win-rate = 1 − engine win-rate, so "naive wins too often" cannot detect instrument failure. Instead: seed **K = 3–5 gold catch-trials** (hand-built obviously-good engine card vs deliberate near-dup naive card) **drawn from the tuning slice, never the rater corpus**; **VOID if raters pick the good card on `< X%` (pre-registered, e.g. ≥90%) of gold trials.** Gold trials carry a `gold_trial` flag and are **ADDITIVE to and excluded from `N_c`** — never pooled into the primary `binomtest`, and excluded from the §5.2 manipulation check (asserted §12.5). A **per-rater attention floor** reuses gold: a rater below `X%` has their ratings dropped. Pin K, X, construction in the frozen config before rating. **Naive winning the *real* comparisons is a KILL, never a void.**
 
 ### 5.6 Confound guardrail (non-negotiable; verified as code in §12.8)
-1. VLM is a **feature extractor, never the connection engine** — each image processed blind to the others (enforced by the model-free import guard).
-2. **Same frozen manifests feed both arms;** only the ranking algorithm varies. The naive arm reads **zero entity labels** (cosine-only).
-3. Manifests + canonical map + config **freeze to disk (with SHA-256 hash) before any rating.**
-4. **Rate evidence, not prose** — entity label + thumbnails + timestamps, never a VLM narrative.
-5. **Hallucination audit: 100% of the photos in every PASS-driving bridge** (the 10% random audit is kept only as a corpus-quality sanity check). Any PASS-driving bridge resting on a hallucinated/wrong-instance tag is removed and the gate re-evaluated.
+1. VLM is a **feature extractor, never the connection engine** — each image blind to the others (model-free import guard).
+2. **Same frozen manifests feed both arms;** only the ranking varies. The naive arm reads **zero entity labels** (cosine-only).
+3. Manifests + canonical map + config **freeze to disk (SHA-256) before any rating.**
+4. **Rate evidence, not prose.**
+5. **Hallucination audit: 100% of photos in every PASS-driving bridge** (10% random audit kept only as corpus sanity). Any PASS-driving bridge on a hallucinated/wrong-instance tag is removed and the gate re-evaluated.
 
 ### 5.7 Repeat-value probe (included; operationalized)
-`novelty(week2) = fraction of week-2 cards whose (canonical_entity, participating-cluster-pair) signature does NOT appear in week-1`; pre-register the floor (e.g. **≥50% non-redundant**) before week-1. **Reported as a secondary metric, not a PASS-blocking gate**, for a validation spike (removes the one-week serial dependency from the critical path). **[Decided Loop 1: secondary metric, non-gating.]**
+`novelty(week2) = fraction of week-2 cards whose (canonical_entity, participating-cluster-pair) signature is absent from week-1`; pre-register the floor (e.g. **≥50% non-redundant**) before week-1. **Reported as a secondary metric, not a PASS-blocking gate** **[Decided Loop 1].** Computed deterministically from the two frozen `connections.json` artifacts.
 
 ## 6. Corpus
 
 - **Owner's fuller real library (≥500–1000 photos)**, natural form, **no** month-bucketing.
-- Folder-decoupling from A0 is **intentionally superseded** (folder-entropy is gone); the binding constraint is now **bridge yield** vs the §5.4 power floor.
-- **Numeric diversity floor (verified before rating, in the §12.10 dry run):** the HDBSCAN substrate must yield **≥5–6 distinct clusters, each ≥3 members** — else the context_distance axis collapses (A0's mega-cluster degeneracy relocated to HDBSCAN).
-- **Privacy:** photos, thumbnails, embeddings, manifests, OCR/VLM output, and the 2AFC instrument HTML stay **gitignored** (as A0). The public repo never receives image content.
+- Folder-decoupling from A0 is **intentionally superseded** (folder-entropy is gone); binding constraint is **bridge yield** vs §5.4.
+- **Numeric diversity floor (verified in §6.1):** the HDBSCAN substrate must yield **≥5–6 distinct clusters, each ≥3 members** — else `context_distance` collapses (A0's mega-cluster degeneracy).
+- **Privacy:** photos, thumbnails, embeddings, manifests, OCR/VLM output, and the 2AFC instrument HTML stay **gitignored**.
+
+### 6.1 Feasibility pre-gate (FIRST — before building scorer/MMR/verdict/instrument)
+The binding risk is **bridge yield**: PASS-eligible bridges must clear ALL §3.3 floors *and* §3.5 identity-meaningfulness simultaneously while §6 needs ≥5–6 clusters — plausibly a small set on a personal library, and `df<0.1·N` **moves with N** so enlarging is not monotone. Therefore, **before** writing scorer/MMR/verdict/canonicalizer-review/instrument: cluster the existing A0 embeddings + a cheap (~$0.20) VLM tag pass on a few hundred photos and **count PASS-eligible bridges under the frozen floors**, plus run the §3.8 minimum-spread probe and try **HDBSCAN without UMAP first** (§4). Pre-register a **maximum corpus/effort bound**; if the owner's full library still cannot yield the powered `N_c`, declare A1 **INFEASIBLE-as-scoped** (deferred lever: relax §3.5 to admit *verified same-instance* generic-noun bridges) rather than looping enlarge-first unbounded.
 
 ## 7. Technology & cost — validation vs product (decoupled)
 
-- **A1 validation:** cloud VLM (Gemini 2.5 Flash or Claude Haiku), one-time owner-consented batch, **~$1**, manifests cached + frozen. Apple Vision OCR on-device.
-- **Shipped product (committed, not built here):** **local-only VLM; specific model choice deferred to a later gate** (Qwen2.5-VL / Moondream specifics live in the `img-network-direction` memory, not this spike spec). Cloud egress of users' photos is **ruled out at the architecture level.**
+- **A1 validation:** cloud VLM (Gemini 2.5 Flash or Claude Haiku), one-time owner-consented batch, **~$1**, manifests cached + frozen. Apple Vision OCR on-device via **`ocrmac` (macOS-only**; the rest of the pipeline is cross-platform and OCR is stubbed by a fixture in tests).
+- **Shipped product (committed, not built here):** **local-only VLM; model choice deferred to a later gate** (specifics in the `img-network-direction` memory). Cloud egress of users' photos **ruled out at the architecture level.**
 - **Local-vs-cloud reproducibility:** PASS-driving bridges are **stratified by provenance** (generic object vs proper-noun/landmark/brand/OCR text); if the win is carried by world-knowledge proper nouns the local model may not reproduce, the result is labelled a **VLM-capability result** pending a local-manifest re-run (§8).
 - **DeepSeek-OCR rejected** (document tooling, OOD for scene text, 6.3GB, MPS-friction).
 
 ## 8. Success criteria / the gate
 
 A1 **PASSES** iff, on the pre-registered run (all thresholds frozen on a held-out tuning slice before any rated card exists):
-1. rater-aware test (§5.3) **p<0.05** with Wilson CI + Cohen's h reported; **and**
-2. **N ≥ the hard power floor (§5.4)** at the frozen §3 floors (never an exploratory p); **and**
-3. the **gold-pair discrimination control (§5.5)** holds and the **manipulation check (§5.2)** does not show blinding failure; **and**
-4. **anti-singleton:** ≥2 **distinct anchor entities** (disjoint or <50%-overlapping photo sets, ≥1 differing cluster), each winning **≥K comparisons (K≥2)**, with the **hub-concentration ceiling** (max fraction of bridges sharing any one photo/entity) respected; **and**
+1. the **comparison-level exact binomial (§5.3)** on majority-vote engine wins is **p<0.05** (GEE-by-comparison concurs; Wilson CI + Cohen's h + κ reported as diagnostics); **and**
+2. **`N_c` ≥ the hard power floor (§5.4)** at the frozen §3 floors (never an exploratory p); **and**
+3. the **gold-pair discrimination control (§5.5)** holds and the **manipulation check (§5.2)** shows no blinding failure; **and**
+4. **anti-singleton:** ≥2 **distinct anchor entities** (disjoint/<50%-overlapping photo sets, ≥1 differing cluster), each winning **≥K comparisons (K≥2)**, with the **hub-concentration ceiling** respected; **and**
 5. the **100% hallucination audit (§5.6.5)** of PASS-driving bridges is clean; **and**
 6. the result is **not solely carried by world-knowledge proper nouns** the local model can't reproduce (else labelled a VLM-capability result, §7).
 
-**Secondary, reported (non-gating):** novelty-decay (§5.7); 2-cluster vs ≥3-cluster bridge fraction; per-entity win breakdown; κ.
+**Secondary, reported (non-gating):** novelty-decay (§5.7); 2-cluster vs ≥3-cluster fraction; per-entity win breakdown; κ; GEE estimate.
 
-**KILL** if naive wins the real comparisons. **INCONCLUSIVE** if underpowered or p between (report effect size + CI honestly). Only a genuine, significant PASS at the powered N unlocks **Gate B (Claude design)**.
+**KILL** if naive wins the real comparisons. **INCONCLUSIVE** if underpowered or `p` between. Only a genuine significant PASS at the powered `N_c` unlocks **Gate B**.
 
 ## 9. Explicitly NOT doing (YAGNI)
 
-Faces (deferred), DeepSeek-OCR (skip), folder/time entropy (dropped), LLM-as-connection-engine (rejected — confound), random control (dropped), DPP (MMR suffices), embedding-synonym clustering (optional/deferred), GLMM-as-code (deferred to Gate B), product UI / local-VLM path / multi-user infra (Gate B), generic-noun same-instance verification (deferred).
+Faces (deferred), DeepSeek-OCR (skip), folder/time entropy (dropped), LLM-as-connection-engine (rejected — confound), random control (dropped), DPP (MMR suffices), embedding-synonym clustering (**cut** — §3.5 scoping + rapidfuzz cover the gate-eligible subset), **Playwright e2e (cut** — leak check stays a data-layer unit test; deferred to Gate B), mixed-effects GLMM-as-code (deferred — **GEE-by-comparison is the in-scope secondary**), product UI / local-VLM path / multi-user infra (Gate B), generic-noun same-instance verification (deferred).
 
 ## 10. Open risks → where closed
 
 | A0 / new failure mode | Closed by |
 |---|---|
 | surprise inert (`≡1.0`) | normalized formula §3.2 + minimum-spread probe §3.8 + property tests §12.3 |
-| rarity term dominates | min-max normalization §3.2 + "df=2 can't outrank distant df=4" test §12.2 |
+| **gate unsatisfiable-by-construction** | **comparison-level binomial §5.3 + stat-power pre-flight simulation §12.3b** |
+| rarity term dominates | **fixed theoretical bounds (rarity/logN, dist/2) §3.2** + "df=2 can't outrank distant df=4" test §12.2 |
+| normalization voids pre-registration | fixed bounds (run-invariant) §3.2 |
 | entity fragmentation | canonicalizer §3.6 |
 | entity false-merge | §3.5 identity scoping + provenance stratification §8 |
 | 2-cluster / over-split near-dup | ≥3-cluster-or-percentile rule §3.3 + merge/split sensitivity §12 |
 | hub flooding (2→8/15) | MMR §3.4 + hub-concentration ceiling §8.4 + both-arms dedup |
-| underpowered "near-miss PASS" | power floor §5.4 + MDE honesty §5.3 |
-| pseudoreplication | rater-level aggregation §5.3 |
-| garden-of-forking-paths | held-out tuning slice + frozen config hash §5.4/§12.4 |
+| underpowered "near-miss PASS" | comparison power floor §5.4 + MDE honesty §5.3 |
+| pseudoreplication | **comparison-level majority-vote binomial + GEE-by-comparison §5.3** |
+| garden-of-forking-paths | held-out tuning slice + frozen config hash §5.4/§12.4 + mechanical canonical-merge rule §3.6 |
+| arm un-blinding (label/anchor) | display-only symmetric label + no-shared-image rule §5.1 + manipulation check §5.2 |
 | blinding leak | §5.2 safeguard + re-blind |
 | owner leniency / demand chars | owner excluded §5.2; raters blind to stakes |
 | VLM does the magic | feature-extractor guardrail §5.6 + provenance stratification §7/§8 |
-| cluster instability | UMAP→HDBSCAN(`leaf`) §4 + determinism contract §12.4 |
+| cluster instability | HDBSCAN(`leaf`) + determinism contract §12.4; UMAP only on fallback w/ PCA backup |
+| bridge yield < power | feasibility pre-gate §6.1 + bounded enlarge-first + INFEASIBLE-as-scoped exit |
 
 ## 11. (reserved)
 
-*Numbering preserved; see §12 Verification and §13 Decision Log.*
+*See §12 Verification and §13 Decision Log.*
 
 ## 12. Verification
 
-> **Status:** first-class, pre-implementation. Every item is a *gate the implementation plan must satisfy* before A1 collects a single rating. Unit/property/determinism gates are **code** (CI-runnable); the manual gate is a **human checklist** run once on the owner's real corpus. N/A items are listed with reasons.
+> First-class, pre-implementation. Every item is a *gate the implementation plan must satisfy* before A1 collects a rating. Unit/property/determinism/stat-power gates are **code** (CI-runnable); the manual gate is a **human checklist** on the owner's real corpus. N/A items listed with reasons.
 
-A1 inherits the A0 harness: ruff (`E,F,I`) + `ruff format --check`, `mypy` (py3.10, `ignore_missing_imports`), `pytest` (`pythonpath=["."]`), and the `make verify` GATED allow-list. **No new test runner, no new layout** — A1 adds `src/connections` modules and `tests/test_a1_*.py` that the gates discover *only after* they are added to the GATED list, `[tool.mypy].files`, and the explicit `pytest` file list (§12.9).
+A1 inherits the A0 harness: ruff (`E,F,I`) + `ruff format --check`, `mypy` (py3.10, `ignore_missing_imports`), `pytest` (`pythonpath=["."]`), the `make verify` GATED allow-list. **No new test runner, no new layout** — A1 adds `src/connections` modules and `tests/test_a1_*.py` discovered only after they are added to GATED, `[tool.mypy].files`, and the explicit `pytest` list (§12.9).
 
 ### 12.1 Test taxonomy & tooling
 | Layer | Tool | Scope | Runs in |
 |---|---|---|---|
 | Unit (per §4 stage) | `pytest` | one stage, golden fixtures, no model load | `make verify` |
-| Property-based | `hypothesis` (already in `requirements-dev.txt`) | surprise-formula invariants | `make verify` |
+| Property-based | `hypothesis` (in `requirements-dev.txt`) | surprise-formula invariants | `make verify` |
 | Determinism | `pytest` | same input → same cards + identical manifest hash | `make verify` |
+| Stat-power pre-flight | `pytest` + numpy | frozen verdict on simulated tables: null Type-I ≤5%, alt power ≥80% | `make verify` |
 | Confound | `pytest` | both arms ate same frozen manifests; hub-dedup both arms | `make verify` |
-| Stat-gate logic | `pytest` | 2AFC verdict + gold-pair void + anti-singleton on known wins | `make verify` |
+| Stat-gate logic | `pytest` | binomial verdict + gold-pair void + anti-singleton on known wins | `make verify` |
+| Leak check (data-layer) | `pytest` | 2AFC HTML string: no arm/score leak; no shared image_id across cards | `make verify` |
 | CLI | `pytest`+`subprocess` (`tests/test_connections_cli.py` pattern) | `connections` payload + evidence digest | `make verify` |
-| E2E (rating UI) | `playwright` (Python, **new dev dep**) | 2AFC instrument, zero console errors/warnings | `make verify-e2e` (separate; needs browser) |
 | Static | `ruff`, `mypy` | A1 modules + tests | `make verify` |
 
-**Model-free guarantee (from A0):** scoring/ranking modules (`bridge`, `surprise`, `diversity`, `arms`, A1 verdict) import without `torch` — asserted via subprocess (`assert 'torch' not in sys.modules`), mirroring `test_arms_module_is_model_free`. VLM/CLIP/canonicalizer code lives behind the extractor/embedder seam and is never imported by the scoring path.
+**Model-free guarantee:** scoring/ranking modules (`bridge`, `surprise`, `diversity`, `arms`, A1 verdict) import without `torch` — subprocess `assert 'torch' not in sys.modules` (mirrors `test_arms_module_is_model_free`). VLM/CLIP/canonicalizer/OCR code lives behind the extractor/embedder seam, never imported by the scoring path. **No Playwright** (cut, §9) — the only load-bearing e2e assertion (no arm/score leak) is covered at the data layer.
 
 ### 12.2 Unit tests, mapped to §4 units
-Each stage gets a golden-fixture test asserting **behavior through its public interface**, with hand-built numeric fixtures — no real images/network/weights in `make verify`.
-1. **Entity extractor** — VLM JSON + OCR → frozen schema; garbage → `{entities:[],ocr_text:[]}` not a crash; a known hallucinated tag is preserved verbatim (extractor doesn't "fix" — the 100% PASS-bridge audit §12.8 is the catch). VLM accuracy **not** asserted here.
-2. **Tag canonicalizer** — golden vocab: `mugs→mug` (lemmatize), `cofee mug→coffee mug` (fuzzy); deterministic & order-stable; canonical form is what `df(e)` uses.
+Golden-fixture tests asserting **behavior through public interfaces**; hand-built numeric fixtures — no real images/network/weights in `make verify`.
+1. **Entity extractor** — VLM JSON + **canned OCR JSON fixture** → frozen schema (`{entities, ocr_text:[{text,conf,bbox}]}`); `conf<0.5` dropped; garbage → empty not crash; a known hallucinated tag preserved verbatim (the 100% PASS-bridge audit §12.8 is the catch). VLM/OCR accuracy not asserted here.
+2. **Tag canonicalizer** — golden vocab: `mugs→mug`, `cofee mug→coffee mug`; deterministic & order-stable; canonical form is what `df(e)` uses; the **mechanical merge rule** (exact-instance only) is what the bounded review applies.
 3. **Embedder** — L2-normed rows, zero-vector-safe, deterministic.
-4. **Context clusterer** — ~30 synthetic vectors, 3 blobs (fixed seed): UMAP→HDBSCAN(`leaf`,`min_cluster_size=3`) recovers ≥3 clusters; every surfaced cluster ≥3 members; noise (`-1`) excluded from membership; same input → same partition; centroids over members only.
-5. **Bridge detector** — fixture (`mug∈{0,2}`, `sky∈all`, `vase∈{1}`): `mug` emitted (≥2 distinct clusters), `vase` not; carries cluster ids + `image_id`s; takes **plain-data maps** (no live clustering).
-6. **Surprise scorer** — exact hand-computed numbers; min-max-normalized terms then product, 6 dp; rarity floor + `df≥0.1·N` ceiling both fire; **"df=2 cannot outrank a far-more-distant df=4 on rarity alone."**
-7. **Diversity re-ranker** — seeded with the **exact A0 failure** (2 hubs eligible for 8/15): MMR returns no ≥2 cards dominated by one hub/cluster-pair; top-surprise still wins position 1; respects `top_k`; deterministic.
-8. **Card builder** — **format parity with naive arm**: same key set in the blinded view (`{card_id, thumbnail_paths}`, mirroring `build_rating_cards`), no arm/score/label/id-structure leak; label = canonical entity; thumbs resolve to `viz/thumbs/{image_id}.jpg`.
+4. **Context clusterer** — ~30 synthetic vectors, 3 blobs (fixed seed): HDBSCAN(`leaf`,`min_cluster_size=3`) on L2-normed vectors recovers ≥3 clusters; every cluster ≥3 members; noise (`-1`) excluded from membership; same input → same partition; centroids over members only.
+5. **Bridge detector** — fixture (`mug∈{0,2}`, `sky∈all`, `vase∈{1}`): `mug` emitted (≥2 distinct clusters), `vase` not; carries cluster ids + `image_id`s; takes **plain-data maps**.
+6. **Surprise scorer** — exact numbers with **fixed bounds**: `surprise = (rarity/logN)×(dist/2)`, 6 dp; `df≥2` + `df≥0.1·N` ceiling fire; **"df=2 cannot outrank a far-more-distant df=4."**
+7. **Diversity re-ranker** — seeded with the **exact A0 failure** (2 hubs for 8/15): MMR returns no ≥2 cards dominated by one hub/cluster-pair; top-surprise wins position 1; respects `top_k`; deterministic.
+8. **Card builder** — **format parity**: same key set in the blinded view (`{card_id, thumbnail_paths}`); no arm/score/label/id-structure leak; **no `image_id` in both cards of a comparison**; display-only label produced by the **arm-symmetric** labeling fn.
 
 ### 12.3 Property-based invariants (Hypothesis) — `tests/test_a1_surprise_props.py`
-- monotone ↑ as `df` ↓ (rarity); monotone ↑ in `context_distance`; bounded & non-negative, no NaN/inf; **near-identical contexts → surprise→0** (the property A0 lacked); **`df→N` → surprise→0**; degeneracy floors are **total** (any floor-violating input is never emitted).
+monotone ↑ as `df`↓; monotone ↑ in `context_distance`; bounded & non-negative, **no NaN/inf even on a single-candidate/all-equal pool** (fixed bounds have no pool denominator → the Loop-1 div-by-zero is gone); near-identical contexts → surprise→0; `df→N` → surprise→0; degeneracy floors are **total**.
+
+### 12.3b Stat-power pre-flight (catches the unsatisfiable-gate class in code) — `tests/test_a1_statpower.py`
+Before any human rates, run the **frozen verdict** on simulated rating tables at the planned `N_c`: a **null** table (`Bernoulli(0.5)`) must NOT PASS in **≥95%** of 1000 sims (Type-I ≤5%); an **alternative** at the minimum-interesting majority win-rate must PASS in **≥80%** (power). This is the statistics analogue of the §3.8 minimum-spread probe — it would have caught the Loop-1 unsatisfiable gate before recruiting raters.
 
 ### 12.4 Determinism & pre-registration artifact
-- **Single master `SEED`** to clusterer (incl. UMAP `random_state`), MMR, card permutation; per-trial `random.Random(SEED+trial_index)`; never global `np.random` (A0 uses `RandomState(seed)`, seed=7).
-- **Frozen config block** (all §3 thresholds, UMAP/HDBSCAN params, rarity floor, `0.1·N` ceiling, MMR λ, percentile P, naive top-k) + **frozen canonical map**.
-- **Manifest hash = pre-registration commit:** SHA-256 over `(sorted canonical manifests, embeddings.npy, embedding_index.json, frozen config)` written into `connections.json` (`schema_version`, `generated_at`, `params`). The commit adding this hash + frozen config **is** the pre-registration artifact (git-timestamped before ratings exist). Atomic writers from `src/io_utils.py`.
-- **Held-out tuning slice:** thresholds + canonical map are tuned/frozen on a tuning slice (or separate library) **never inspected during rating**, on yield/diversity diagnostics, not rater-facing value.
+- **Single master `SEED`** to clusterer (+UMAP `random_state` if used), MMR, card permutation; per-trial `random.Random(SEED+trial_index)`; never global `np.random`.
+- **Frozen config block** (all §3 thresholds, HDBSCAN params, rarity floor, `0.1·N` ceiling, MMR λ, percentile **rank P**, naive top-k, OCR conf floor, gold K/X) + **frozen canonical map** (post bounded review).
+- **Manifest hash = pre-registration commit:** SHA-256 over `(sorted canonical manifests, embeddings.npy, embedding_index.json, frozen config)` in `connections.json`. The commit adding hash + frozen config **is** the pre-registration artifact. Atomic writers from `src/io_utils.py`.
+- **Held-out tuning slice:** thresholds + canonical map tuned/frozen on a tuning slice never inspected during rating. **Documented exception:** the §3.3 percentile *rank* P is frozen on the tuning slice but *realized* against the rater corpus's own distance distribution (scale-free rank leaks no per-bridge value; §3.8 spread probe uses the same distribution).
 - `tests/test_a1_determinism.py` — full pipeline twice on a fixture → byte-identical `connections.json` (sans `generated_at`) + identical hash.
 
 ### 12.5 Statistical-gate logic — `tests/test_a1_verdict.py`
-A **new** A1 verdict function (A0's `compute_gate_a_verdict` bakes in N=15/down-match<10 and must not be reused). Mirror A0's `_v(**kw)` table over **known per-rater win-rates**: rater-aware permutation primary; Wilson CI + Cohen's h; assert PASS/KILL/TUNE/INCONCLUSIVE fire deterministically incl. **gold-pair void**, **anti-singleton**, **MDE honesty** (58%/p=0.08 → INCONCLUSIVE). novelty-decay unit test over two fixture card sets.
+A **new** A1 verdict (A0's `compute_gate_a_verdict` bakes in N=15/down-match<10 — not reused). Over known majority-vote tallies, assert PASS/KILL/TUNE/INCONCLUSIVE fire deterministically: **PRIMARY `scipy.stats.binomtest(k, N_c, 0.5)`** (`p<0.05` at 21/30, not at 17/30≈57%); **GEE-by-comparison** concurs; **gold-pair void** (gold flagged-out of `N_c` and of the manipulation check); **anti-singleton**; **MDE honesty** (~58% → INCONCLUSIVE). novelty-decay unit test over two fixture card sets.
 
 ### 12.6 CLI-before-UI
-Extend the existing `connections` subcommand (`main.py`, `command_connections`, `tests/test_connections_cli.py`) to print, per surfaced bridge: canonical label, `rarity`, `context_distance`, `surprise`, cluster ids, member `image_id`s; `--limit N` for a 10-photo dev loop; intermediates `jq`-readable. Tests: writes payload + hash (exit 0); prints evidence for ≥1 bridge; missing inputs → non-zero exit.
+Extend the `connections` subcommand to print per surfaced bridge: canonical label, `rarity`, `context_distance`, `surprise = (rarity/logN)×(dist/2)`, cluster ids, member `image_id`s; `--limit N` dev loop; intermediates `jq`-readable. Tests: writes payload + hash (exit 0); prints evidence ≥1 bridge; missing inputs → non-zero exit.
 
-### 12.7 Playwright e2e — `tests/e2e/test_a1_rating_2afc.py`
-The instrument is the **2AFC** (§5), replacing A0's per-card obvious/valuable/wrong log. New dev dep `pytest-playwright` (+ one-time `playwright install chromium`, documented in README); runs under **`make verify-e2e`** (separate; `make verify` stays browser-free). Asserts: load w/o exception; exactly two cards each = thumbnail group + one-line label with **no arm/score leak** (mirror `tests/test_connections_rating.py` leak tests — no `naive/random/engine/score/arm` substrings); click records a selection; choice persists on reload (`{comparison_id, chosen_card_id, left_right}`); **zero console errors AND warnings** via an `autouse` fixture (`page.on("console")` + `page.on("pageerror")`). Instrument HTML is **gitignored** like `viz/rating.html`.
+### 12.7 Rating instrument (no Playwright)
+The instrument is the **2AFC** (§5), replacing A0's per-card log; the A1 log records the chosen card per comparison (`{comparison_id, chosen_card_id, left_right, gold_trial}`). Leak/parity verified at the **data layer** (`tests/test_a1_rating.py`, extending `tests/test_connections_rating.py`'s substring leak tests to the 2AFC card builder): no `naive/random/engine/score/arm` substrings; no `image_id` in both cards. Instrument HTML **gitignored** like `viz/rating.html`. Manual e2e is a single §12.10 checklist item (open page, 3 trial clicks, one reload, confirm persistence, console clean).
 
 ### 12.8 Confound verification — `tests/test_a1_confound.py`
-- **Same-frozen-manifest:** engine + naive built from the same loaded manifest+embeddings in one run; recorded manifest hashes equal; naive arm reads **zero entity labels**. Mismatch → fail → void.
-- **Hub-dedup both arms:** on the A0-failure fixture, **neither** arm returns ≥2 cards anchored on one photo/cluster-pair.
-- **VLM-is-feature-extractor:** enforced structurally by the §12.1 model-free guard.
+- **Same-frozen-manifest:** engine + naive built from the same loaded manifest+embeddings in one run; recorded hashes equal; **naive arm reads zero entity labels**. Mismatch → fail → void.
+- **Hub-dedup both arms:** on the A0-failure fixture, neither arm returns ≥2 cards anchored on one photo/cluster-pair.
+- **Arm-symmetric labeling:** the display-only label fn is called with identical signature for both arms; label length/POS distribution does not differ by arm.
+- **VLM-is-feature-extractor:** enforced by the §12.1 model-free guard.
 
 ### 12.9 Gate wiring (or it bypasses CI)
-`make verify` runs a **hand-maintained** file list gating only `src/connections / device.py / image_meta.py / preflight.py`. New A1 code is invisible until: (1) A1 paths added to `GATED` (ruff); (2) A1 module+test paths in `[tool.mypy].files`; (3) each `tests/test_a1_*.py` appended to the explicit `pytest` list. New deps (`umap-learn`, `scikit-learn≥1.3`, `spacy`+`en_core_web_sm`, `rapidfuzz`) re-verified to install under `numpy<2`/`transformers<5` before the scoring path relies on them.
+`make verify` runs a **hand-maintained** list gating only `src/connections / device.py / image_meta.py / preflight.py`. New A1 code is invisible until: (1) A1 paths in `GATED` (ruff); (2) A1 module+test paths in `[tool.mypy].files`; (3) each `tests/test_a1_*.py` in the explicit `pytest` list. New deps (`scikit-learn≥1.3`, `spacy`+`en_core_web_sm`, `rapidfuzz`, `statsmodels≥0.14`; `umap-learn`/`ocrmac`/`pyobjc-framework-Vision` optional) re-verified to install under `numpy<2`/`transformers<5`; `scipy`+`statsmodels` confirmed importable in the verdict path.
 
 ### 12.10 Final Manual Verification gate
-Run **once**, by a human, on the owner's real corpus, immediately before ratings are collected.
+Run **once**, by a human, on the owner's real corpus, immediately before ratings.
 
 | # | Check | How | Pass condition |
 |---|---|---|---|
+| 0 | **Feasibility pre-gate** | §6.1: cluster A0 embeddings + cheap VLM tag pass; count PASS-eligible bridges; run §3.8 spread probe | ≥ powered `N_c` PASS-eligible bridges **and** spread ≥ minimum, else enlarge (bounded) or declare INFEASIBLE |
 | 1 | Lint+format | `ruff check $(GATED) tests && ruff format --check` | clean |
 | 2 | Types | `mypy` (A1 in `[tool.mypy].files`) | no errors |
-| 3 | Full suite | `make verify` (A1 unit+property+determinism+confound+verdict+CLI) | green |
-| 4 | E2E | `make verify-e2e` (Playwright 2AFC) | green, **zero console errors/warnings** |
-| 5 | Deps under pins | fresh install umap/sklearn/spacy/rapidfuzz | resolves under `numpy<2`, imports OK |
-| 6 | Payload vs spec | open `connections.json`; diff keys/metrics vs §3–§4 | `surprise = rarity_norm × dist_norm` per bridge; `schema_version`, frozen `params`, **hash** present; card shape == naive |
-| 6b | Canonical-map review | human review/override of the candidate canonical map on the **tuning slice** | approved + frozen with config hash before any rated card (§3.6) |
+| 3 | Full suite | `make verify` (unit+property+determinism+**statpower**+confound+verdict+leak+CLI) | green |
+| 4 | Deps under pins | fresh install sklearn/spacy/rapidfuzz/statsmodels (+ocrmac on macOS) | resolves under `numpy<2`, imports OK |
+| 5 | Manual rating-page smoke | open the gitignored 2AFC page | loads; 3 trial clicks register; reload persists; **console clean** |
+| 6 | Payload vs spec | open `connections.json`; diff keys/metrics vs §3–§4 | `surprise = (rarity/logN)×(dist/2)` per bridge; `schema_version`, frozen `params` (incl. rank P, gold K/X), **hash** present; card shape == naive |
+| 6b | Canonical-map review | human review/override of PASS-eligible canonical forms (tuning slice; mechanical merge rule) | approved + frozen with config hash before any rated card (§3.6) |
 | 7 | Real-data dry run | `connections` on ≥500–1000-photo library → frozen manifests + cards; commit hash | completes; manifests + json written; **hash committed = pre-registration** |
 | 8 | Corpus diversity floor | inspect cluster count/sizes | **≥5–6 clusters each ≥3 members** (§6) |
-| 9 | Minimum-spread probe | report inter-centroid distance distribution | spread ≥ pre-registered minimum (§3.8) |
-| 10 | Manual sample read | eyeball thumbnails for surfaced bridges via CLI digest | genuine cross-context recurring entities, not near-dups/hallucinations |
-| 11 | 100% PASS-bridge audit | tags vs visible content for every PASS-driving bridge | no hallucinated/wrong-instance tag drives a bridge (§5.6.5) |
-| 12 | Anti-degeneracy spot-check | per-entity win breakdown | ≥2 distinct bridges eligible to drive PASS; hub-concentration under ceiling (§8.4) |
+| 9 | Manual sample read | eyeball thumbnails via CLI digest | genuine cross-context recurring entities, not near-dups/hallucinations |
+| 10 | 100% PASS-bridge audit | tags vs visible content for every PASS-driving bridge | no hallucinated/wrong-instance tag drives a bridge (§5.6.5) |
+| 11 | Anti-degeneracy spot-check | per-entity win breakdown | ≥2 distinct bridges eligible; hub-concentration under ceiling (§8.4) |
 
-**N/A (justified):** cross-browser/responsive/a11y (single-rater throwaway tool, one Chromium flow; product UI is Gate B); load/perf/concurrency (batch, single-user, ≤1000 photos); local-VLM path tests (A1 validates with cloud; local path committed-not-built, §7; scoring tested at the manifest seam independent of VLM); faces (deferred §9); GLMM-as-code (near-saturated at 3 raters; rater-aggregation primary §5.3).
+**N/A (justified):** Playwright/cross-browser/responsive/a11y (cut — single-rater throwaway tool, data-layer leak test + manual smoke suffice; product UI is Gate B); load/perf/concurrency (batch, single-user, ≤1000 photos); local-VLM path tests (A1 validates with cloud; scoring tested at the manifest seam); faces (deferred §9); mixed-effects GLMM-as-code (GEE-by-comparison is the in-scope secondary §5.3).
 
 ## 13. Decision Log
 
 | Decision | Options considered | Choice | Rationale |
 |---|---|---|---|
-| Core "surprise" mechanism | Folder/time entropy (A0); LLM-as-engine; rarity × context_distance over CLIP clusters | `surprise = rarity_norm × dist_norm` (min-max per term; `df≥0.1·N` ceiling) | A0 folder-entropy degenerate; maps to validated serendipity = unexpectedness × relevance (Adamopoulos & Tuzhilin 2014; arXiv:2308.06368); normalization stops either term dominating |
-| Entity scope | faces+objects+OCR; objects+OCR; objects only | objects/places + OCR text; **gate-eligibility = identity-meaningful entities**; faces deferred | §2/§9 defer faces; OCR cheap on-device; identity scoping (§3.5) prevents generic-noun false-merge |
-| VLM placement | connection engine vs blind per-image feature extractor | feature extractor only, blind per-image | §5.6 — a multi-image VLM could pre-compute connections (fatal confound); enforced by model-free import guard |
-| Validation vs product VLM | cloud (Gemini/Haiku) vs local (Qwen2.5-VL) vs DeepSeek-OCR | cloud for A1 (~$1, one-time, consented); local committed-not-built; DeepSeek rejected | §7 — cloud fast/cheap to validate; cloud egress ruled out for product; DeepSeek OOD for scene text |
-| Clustering | HDBSCAN on 512-d cosine; UMAP(cosine)→HDBSCAN(euclidean); k-means | UMAP(5d,cosine,min_dist=0)→HDBSCAN(`min_cluster_size=3`,`leaf`) | cosine degrades in 512-d; UMAP preserves theme structure; `leaf` avoids eom mega-clusters that yield no bridges |
-| Clustering lib | `hdbscan` contrib vs `sklearn.cluster.HDBSCAN` | sklearn native + umap-learn, re-verified under numpy<2 | contrib is numpy-ABI-sensitive under the cold-run `numpy<2` pin |
-| Surprise normalization | raw product; per-term min-max; log; z-score | per-term min-max then product ([0,1]) | raw product spans ~[0,6], one term dominates by scale; [0,1] is interpretable for the payload |
-| Entity resolution | none; lemmatize-only; +fuzzy; +embedding-cluster; LLM pass | spaCy lemmatize + rapidfuzz dedup → **human review/override of the canonical map before freeze**; embedding-cluster deferred | **Decided Loop 1: precision over speed**; §3.5 scoping reduces synonym burden; LLM pass unnecessary at this scale |
-| Diversity re-rank | MMR; DPP; SMMR | MMR λ=0.5, entity-overlap sim, both arms | DPP O(N³)/no maintained lib, ≈ greedy MMR at 5–30 candidates; entity-overlap kills A0 hub flooding |
-| 2AFC stats under multi-rater | pooled binomial on comparisons; rater-aggregate + permutation; GLMM | rater-aggregate + permutation primary (Wilson CI, Cohen's h); GLMM = Gate-B upgrade | pooling = pseudoreplication (Type-I inflation); spec mandates ≥3 raters; GLMM near-saturated at 3×15 |
-| Ceiling/discrimination control | naive-wins-too-often (A0); gold-pair discrimination | gold-pair control; naive-wins-real = KILL | 2AFC makes naive-rate = 1−engine-rate, so the A0 ceiling is inoperative; gold pairs detect instrument failure |
-| Corpus & power | month-bucketed (A0); enlarge-first vs non-gating pilot vs lower-bar | real library ≥500–1000, **enlarge first** to hit the power floor; ≥5–6-cluster diversity floor | **Decided Loop 1**; folder constraint dropped (entropy gone); binding constraint is bridge yield; never present underpowered as PASS |
-| Repeat-value probe | PASS-gate; secondary reported metric | **secondary metric (non-gating)**, operationalized (≥50% non-redundant) | **Decided Loop 1**; removes the 1-week serial dependency from a spike's critical path while keeping the hairball signal |
-| Verification harness | reuse A0 3-arm rating; new 2AFC + pre-reg + golden/property/confound + Playwright | new 2AFC instrument + new verdict fn + determinism/hash pre-reg + full test suite + gate wiring | A1's gate differs from A0's; determinism makes the run pre-registerable; new paths must be wired into GATED/mypy/pytest |
+| Core "surprise" mechanism | folder/time entropy (A0); LLM-as-engine; rarity × context_distance over CLIP clusters | `surprise = rarity_norm × dist_norm` (fixed bounds; `df≥0.1·N` ceiling) | A0 entropy degenerate; maps to validated serendipity = unexpectedness × relevance (Adamopoulos & Tuzhilin 2014; arXiv:2308.06368) |
+| Surprise normalization | per-pool min-max (Loop 1 — **verified div-by-zero + run-incomparable**); z-score; log; **fixed theoretical bounds**; within-pool rank | **fixed bounds: rarity/log N, dist/2** (product kept; rank = non-frozen diagnostic) | Loop 2: per-pool min-max voids the frozen-percentile/spread/novelty/hash pre-registration and re-creates rarest-tag dominance; fixed bounds are run-invariant, outlier-immune, NaN-free |
+| Primary statistic & unit | pooled binomial (pseudoreplication); rater-aggregate + permutation (Loop 1 — **verified unsatisfiable: p-floor 0.25 @R=3**); ≥6-rater test; comparison-level fully-crossed majority-vote exact binomial | **comparison-level majority-vote `scipy.stats.binomtest`**; secondary **GEE logistic clustered by `comparison_id`**; per-rater/κ diagnostic; rater-permutation promotable @≥6 raters | Loop 2 (verified w/ scipy): rater-level test can't reach p<0.05 at ≥3 raters (A0's failure mirrored); binomial reaches p<0.05 at 70%@30 / 68%@40; majority-vote kills pseudoreplication; rater-clustering explodes the design effect |
+| Entity scope | faces+objects+OCR; objects+OCR; objects only | objects/places + OCR; **gate = identity-meaningful entities**; faces deferred | §3.5 prevents generic-noun false-merge; OCR cheap on-device |
+| Entity resolution | none; lemmatize-only; +fuzzy; +embedding-cluster; LLM pass | spaCy lemmatize + rapidfuzz → **bounded human review (PASS-eligible forms only; mechanical merge rule)**; embedding-cluster cut | Decided Loop 1; Loop 2 bounds the review to neutralize forking-paths + bottleneck |
+| Clustering | HDBSCAN on 512-d cosine; UMAP→HDBSCAN; k-means; **HDBSCAN on L2/PCA first, UMAP on fallback** | **HDBSCAN(`leaf`,`min_cluster_size=3`) on L2-normed CLIP (PCA-50d/UMAP only if diversity/spread floor fails)** | Loop 2 YAGNI: UMAP is ABI-fragile under `numpy<2` (broke once, commit bedad08); add only if needed |
+| Naive-arm label & parity | empty/generic label (tell); canonicalize naive (breaks confound); shared anchor (tell); **arm-symmetric display-only label + no shared image** | **display-only post-ranking labeling identical both arms; forbid shared `image_id` across cards** | Loop 2: `build_naive_arm` reads zero labels so the Loop-1 "dominant tag" was unimplementable without leak; closes the structural anchor tell |
+| VLM placement | connection engine vs blind per-image extractor | feature extractor only, blind per-image | §5.6 — multi-image VLM could pre-compute connections (fatal confound) |
+| Validation vs product VLM; OCR | cloud (Gemini/Haiku) vs local (Qwen2.5-VL); DeepSeek-OCR; **Apple Vision via `ocrmac`** | cloud for A1; local committed-not-built; **OCR = `ocrmac` (macOS-only, fixture-stubbed)**; DeepSeek rejected | §7 — cloud fast/cheap to validate; egress ruled out for product; DeepSeek OOD for scene text |
+| Diversity re-rank | MMR; DPP; SMMR | MMR λ=0.5, entity-overlap sim, both arms | DPP O(N³)/no lib, ≈ greedy MMR at 5–30 candidates; kills A0 hub flooding |
+| Corpus & power | month-bucketed (A0); enlarge-first vs non-gating pilot vs lower-bar | real library ≥500–1000, **enlarge first up to a pre-registered max bound, else INFEASIBLE-as-scoped**; ≥5–6-cluster floor; sized in **`N_c≥30`** | Decided Loop 1; Loop 2 bounds enlarge-first + adds the §6.1 feasibility pre-gate; binding constraint is bridge yield |
+| Discrimination control | naive-wins-too-often (A0, inoperative); **gold-pair** | gold-pair (K=3–5, X≥90%, additive+flagged-out of `N_c`); naive-wins-real = KILL | 2AFC makes naive-rate=1−engine-rate; gold pairs detect instrument failure without biasing the primary |
+| Repeat-value probe | PASS-gate; secondary metric | **secondary (non-gating)**, operationalized (≥50% non-redundant) | Decided Loop 1; removes 1-week serial dependency from the spike's critical path |
+| Verification harness | reuse A0 3-arm rating; **new 2AFC + pre-reg + golden/property/statpower/confound + data-layer leak test (no Playwright)** | new 2AFC instrument + new verdict fn + determinism/hash pre-reg + stat-power pre-flight + gate wiring | A1's gate differs from A0's; determinism makes the run pre-registerable; stat-power pre-flight catches unsatisfiable gates in code |
 
 ---
 *Loop log:*
-- *Loop 1 (2026-06-20) — integrated maker (repo patterns + industry research + verification design) and checker (stats/confound/hygiene red-team); 7 must-fix + 7 should-fix + 10 recommendations applied.*
-- *Loop 1 forks resolved (2026-06-20) — enlarge-corpus-first; gate scoped to identity-meaningful entities; repeat-value = secondary (non-gating); canonicalization = auto + manual map review.*
-- *Loop 2 (2026-06-20) — in progress: residual blind-spot / resource-constraint / logical-flaw pass on the hardened spec.*
+- *Loop 1 (2026-06-20) — maker (repo patterns + industry research + verification design) + checker (stats/confound/hygiene); 7 must-fix + 7 should-fix + 10 recs applied.*
+- *Loop 1 forks resolved — enlarge-corpus-first; gate scoped to identity-meaningful entities; repeat-value = secondary; canonicalization = auto + bounded manual map review.*
+- *Loop 2 (2026-06-20) — maker-checker (logic/stats + resource/scope + residual-gap); `converged:false`. Direction-changing fixes applied: comparison-level binomial primary (Loop-1 rater test was unsatisfiable @3 raters), fixed-bound normalization (per-pool min-max voided pre-registration), feasibility pre-gate first, cut Playwright + UMAP-by-default, naive-label/anchor leak closed, OCR=ocrmac, statsmodels added, stat-power pre-flight added.*
+- *Loop 3 (2026-06-20) — pending: confirm internal consistency of the rewritten §3.2/§5.3/§5.4/§8/§12/§13.*
