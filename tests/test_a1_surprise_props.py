@@ -52,8 +52,11 @@ def test_monotone_increasing_as_df_decreases(n_photos, df_lo, gap):
     s_common = score_bridge(
         Bridge("e", df_hi, ("a",), (0, 1), True), n_photos=n_photos, centroids=cents
     )
-    # Lower df is rarer -> strictly higher surprise (distance, n_photos fixed).
-    assert s_rare.surprise > s_common.surprise
+    # Lower df is rarer. Assert strict monotonicity on the UNROUNDED rarity_norm
+    # (strictly decreasing in df, never rounded); the 6-dp `surprise` can TIE for
+    # adjacent high-df values, so it is non-strict (matches the distance test).
+    assert s_rare.rarity_norm > s_common.rarity_norm
+    assert s_rare.surprise >= s_common.surprise
 
 
 # df held fixed; vary distance via the angle between two unit centroids.
