@@ -8,4 +8,4 @@ verify:
 	       tests/test_connections_cli.py tests/test_connections_rating.py \
 	       tests/test_connections_arms.py \
 	       tests/test_device.py tests/test_image_meta.py tests/test_preflight.py \
-	       tests/test_a1_imports.py tests/test_a1_types.py -q
+	       tests/test_a1_imports.py tests/test_a1_types.py tests/test_a1_cluster.py -q
