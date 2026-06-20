@@ -9,4 +9,4 @@ verify:
 	       tests/test_connections_arms.py \
 	       tests/test_device.py tests/test_image_meta.py tests/test_preflight.py \
 	       tests/test_a1_imports.py tests/test_a1_types.py tests/test_a1_cluster.py \
-	       tests/test_a1_extract.py -q
+	       tests/test_a1_extract.py tests/test_a1_canonicalize.py -q
