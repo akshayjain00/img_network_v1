@@ -13,6 +13,7 @@ viz/index_search.html
 viz/previews/
 viz/thumbs/
 viz/rating.html
+viz/*.html
 lib/
 
 # Model weights
@@ -23,3 +24,8 @@ input_images/
 
 # OS/editor
 .DS_Store
+
+# Session / working clutter — PUBLIC repo, never commit
+.checkpoints/
+.playwright-mcp/
+*.zip

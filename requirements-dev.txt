@@ -2,3 +2,4 @@ pytest>=8
 hypothesis>=6
 ruff>=0.6
 mypy>=1.11
+statsmodels>=0.14  # A1: GEE-by-comparison secondary test + Wilson CI (install/verify under numpy<2 — pending)
