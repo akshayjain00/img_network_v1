@@ -10,5 +10,5 @@ pythonpath = ["."]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["src/connections", "src/device.py", "src/image_meta.py", "src/preflight.py", "tests/test_connections_engine.py", "tests/test_connections_io.py", "tests/test_connections_cli.py", "tests/test_connections_rating.py", "tests/test_connections_arms.py", "tests/test_device.py", "tests/test_image_meta.py", "tests/test_preflight.py"]
+files = ["src/connections", "src/device.py", "src/image_meta.py", "src/preflight.py", "tests/test_connections_engine.py", "tests/test_connections_io.py", "tests/test_connections_cli.py", "tests/test_connections_rating.py", "tests/test_connections_arms.py", "tests/test_device.py", "tests/test_image_meta.py", "tests/test_preflight.py", "tests/test_a1_imports.py"]
 ignore_missing_imports = true

@@ -7,4 +7,5 @@ verify:
 	pytest tests/test_connections_engine.py tests/test_connections_io.py \
 	       tests/test_connections_cli.py tests/test_connections_rating.py \
 	       tests/test_connections_arms.py \
-	       tests/test_device.py tests/test_image_meta.py tests/test_preflight.py -q
+	       tests/test_device.py tests/test_image_meta.py tests/test_preflight.py \
+	       tests/test_a1_imports.py -q
