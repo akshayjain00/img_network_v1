@@ -109,11 +109,14 @@ def test_build_naive_groups_attaches_cluster_and_recency():
     assert tri_a["cluster_id"] == 0
     assert tri_b["cluster_id"] == 1
 
-    # recency is an ordinal rank of the group's NEWEST captured_at.
-    # Triangle A newest = 2021-02-01; triangle B newest = 2024-03-01.
-    # B is newer, so its rank must be strictly greater than A's.
-    assert isinstance(tri_a["recency"], int)
-    assert isinstance(tri_b["recency"], int)
+    # recency is the group's NEWEST captured_at normalized to [0, 1] over the
+    # corpus range. Triangle A newest = 2021-02-01; triangle B newest =
+    # 2024-03-01 (the corpus max -> 1.0). B is newer, so its recency is strictly
+    # greater than A's, and both sit in [0, 1].
+    assert isinstance(tri_a["recency"], float)
+    assert isinstance(tri_b["recency"], float)
+    assert 0.0 <= tri_a["recency"] <= 1.0
+    assert 0.0 <= tri_b["recency"] <= 1.0
     assert tri_b["recency"] > tri_a["recency"]
 
     # group_id is stable / hashable and every group carries the four keys.
@@ -157,7 +160,7 @@ def test_bridge_with_no_nonshared_partner_is_leftover():
     shared = groups[0]["image_ids"]
     bridge = _scored("solo", (shared[0], shared[1]), surprise=0.9, eligible=True)
 
-    pairs, n_c, dropped = match_engine_to_naive([bridge], groups, seed=7)
+    pairs, n_c, dropped = match_engine_to_naive([bridge], groups, METADATA[:3], seed=7)
     assert pairs == []
     assert n_c == 0
     assert dropped == 1
@@ -172,7 +175,7 @@ def test_realized_nc_counts_only_admissible_pairs():
     b_lo = _scored("lo", ("z2", "z3"), surprise=0.3, eligible=True)
     b_inelig = _scored("nope", ("z4", "z5"), surprise=0.99, eligible=False)
 
-    pairs, n_c, dropped = match_engine_to_naive([b_lo, b_inelig, b_hi], groups, seed=7)
+    pairs, n_c, dropped = match_engine_to_naive([b_lo, b_inelig, b_hi], groups, METADATA, seed=7)
 
     # Two PASS-eligible bridges, two groups -> two admissible pairs.
     assert n_c == 2
@@ -202,7 +205,7 @@ def test_leftover_counted_when_groups_exhausted():
         _scored("b2", ("z2", "z3"), surprise=0.6, eligible=True),
         _scored("b3", ("z4", "z5"), surprise=0.3, eligible=True),
     ]
-    pairs, n_c, dropped = match_engine_to_naive(bridges, groups, seed=7)
+    pairs, n_c, dropped = match_engine_to_naive(bridges, groups, METADATA, seed=7)
     assert n_c == 2
     assert dropped == 1
     # The lowest-surprise bridge is the one left over.
@@ -215,8 +218,8 @@ def test_greedy_deterministic_under_seed():
         _scored("b1", ("z0", "z1"), surprise=0.9, eligible=True),
         _scored("b2", ("z2", "z3"), surprise=0.5, eligible=True),
     ]
-    r1 = match_engine_to_naive(bridges, groups, seed=7)
-    r2 = match_engine_to_naive(bridges, groups, seed=7)
+    r1 = match_engine_to_naive(bridges, groups, METADATA, seed=7)
+    r2 = match_engine_to_naive(bridges, groups, METADATA, seed=7)
 
     p1, n1, d1 = r1
     p2, n2, d2 = r2
@@ -235,9 +238,63 @@ def test_constructible_count_equals_realized_nc():
         _scored("b3", ("z4", "z5"), surprise=0.2, eligible=True),
         _scored("inelig", ("z6", "z7"), surprise=0.99, eligible=False),
     ]
-    _, n_c, _ = match_engine_to_naive(bridges, groups, seed=7)
-    count = count_constructible_matched_comparisons(bridges, groups, seed=7)
+    _, n_c, _ = match_engine_to_naive(bridges, groups, METADATA, seed=7)
+    count = count_constructible_matched_comparisons(bridges, groups, METADATA, seed=7)
     assert count == n_c
+
+
+def test_recency_is_a_bilateral_distance_not_newest_group_bias():
+    # PIN: recency is a genuine bridge<->group distance, NOT a "prefer newest
+    # group" tiebreaker. Two candidate groups TIE on cluster; one is an OLD
+    # vintage, one is the NEWEST vintage. An OLD-vintage bridge must pick the
+    # OLD group (matching vintage). The old (defective) code preferred the
+    # newest group regardless of the bridge's vintage and would pick triangle B.
+
+    # Both triangles share modal cluster 0, so the cluster term ties.
+    cluster_tied = {"i0": 0, "i1": 0, "i2": 0, "i3": 0, "i4": 0, "i5": 0}
+    # Triangle A is OLD (2010), triangle B is NEWEST (2024). Bridge images
+    # (b0/b1) are an OLD vintage (2010) and disjoint from both triangles.
+    md: list[MetaRecord] = [
+        {"image_id": "i0", "relative_path": "a/0.jpg", "captured_at": "2010-01-01"},
+        {"image_id": "i1", "relative_path": "a/1.jpg", "captured_at": "2010-02-01"},
+        {"image_id": "i2", "relative_path": "a/2.jpg", "captured_at": "2010-03-01"},
+        {"image_id": "i3", "relative_path": "b/3.jpg", "captured_at": "2024-01-01"},
+        {"image_id": "i4", "relative_path": "b/4.jpg", "captured_at": "2024-02-01"},
+        {"image_id": "i5", "relative_path": "b/5.jpg", "captured_at": "2024-03-01"},
+        {"image_id": "b0", "relative_path": "x/0.jpg", "captured_at": "2010-04-01"},
+        {"image_id": "b1", "relative_path": "x/1.jpg", "captured_at": "2010-05-01"},
+    ]
+    groups = build_naive_groups(IMAGE_IDS, EMB, cluster_tied, md, top_k=5)
+    tri_a = next(g for g in groups if set(g["image_ids"]) == {"i0", "i1", "i2"})
+    tri_b = next(g for g in groups if set(g["image_ids"]) == {"i3", "i4", "i5"})
+    # Sanity: clusters really do tie, and B really is the newest group.
+    assert tri_a["cluster_id"] == tri_b["cluster_id"] == 0
+    assert tri_b["recency"] > tri_a["recency"]
+
+    # Bridge over OLD-vintage images b0/b1, cluster 0 so it covers BOTH groups'
+    # modal cluster -> cluster term is 0 for either candidate (a clean tie).
+    bridge = ScoredBridge(
+        bridge=Bridge(
+            entity="old_bridge",
+            df=2,
+            image_ids=("b0", "b1"),
+            cluster_ids=(0,),
+            identity_meaningful=True,
+        ),
+        rarity=1.0,
+        rarity_norm=0.5,
+        context_distance=1.0,
+        dist_norm=0.5,
+        surprise=0.9,
+        provenance="generic",
+        pass_eligible=True,
+    )
+
+    pairs, n_c, dropped = match_engine_to_naive([bridge], groups, md, seed=7)
+    assert n_c == 1 and dropped == 0
+    # Recency as a real distance: the OLD bridge matches the OLD group, NOT the
+    # newest group. (The pre-fix "prefer newest group" code would pick tri_b.)
+    assert pairs[0].naive_group["group_id"] == tri_a["group_id"]
 
 
 # --------------------------------------------------------------------------- #

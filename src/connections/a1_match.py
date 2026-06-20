@@ -8,13 +8,17 @@ Producers (spec §3.8, §5.1, §6.1, §13):
 * ``build_naive_groups`` — the naive baseline the feasibility fork compares
   against. Cosine-neighbour groups built from ``build_similarity_edges`` over
   L2-normalized embeddings; each group is an anchor image plus its similarity
-  neighbours, carrying its modal ``cluster_id`` and an ordinal ``recency`` rank
-  (rank of the group's newest ``MetaRecord.captured_at``; ``None`` sorts oldest).
+  neighbours, carrying its modal ``cluster_id`` and a ``recency`` value in
+  ``[0, 1]`` (the group's newest ``MetaRecord.captured_at`` normalized over the
+  corpus captured_at range; ``None`` → oldest = ``0.0``). This is the SAME scale
+  the matcher uses for an engine bridge's own recency, so the two are directly
+  comparable as a covariate distance.
 * ``inter_centroid_distances`` / ``min_spread_ok`` — the §3.8 minimum-spread
   probe over the rater-corpus cluster centroids.
 * ``match_engine_to_naive`` — deterministic greedy matching of PASS-eligible
   bridges (surprise-desc) to no-shared-image naive partners minimizing
-  covariate distance over **cluster + recency only** (no aesthetic scorer, §13).
+  covariate distance over **cluster + recency only** (no aesthetic scorer, §13);
+  recency is a genuine BILATERAL distance ``|bridge_recency - group_recency|``.
 * ``count_constructible_matched_comparisons`` — the value-blind §6.1
   tier-selection quantity, equal to the realized ``N_c``.
 """
@@ -22,6 +26,7 @@ Producers (spec §3.8, §5.1, §6.1, §13):
 from __future__ import annotations
 
 import random
+from datetime import date
 from itertools import combinations
 from typing import Any
 
@@ -64,6 +69,42 @@ def _newest_captured_at(members: list[str], captured_at: dict[str, str | None]) 
     return max(dated)
 
 
+def _captured_at_range(captured_at: dict[str, str | None]) -> tuple[str, str] | None:
+    """Corpus (min, max) ISO-8601 ``captured_at`` over all dated images.
+
+    ``None`` when no image carries a date (then recency is uniformly ``0.0``).
+    """
+    dated = sorted(d for d in captured_at.values() if d is not None)
+    if not dated:
+        return None
+    return (dated[0], dated[-1])
+
+
+def _recency_norm(newest: str | None, span: tuple[str, str] | None) -> float:
+    """Normalize a "newest captured_at" to ``[0, 1]`` over the corpus range.
+
+    A single comparable recency scale shared by BOTH an engine bridge and a
+    naive group, so ``|bridge_recency - group_recency|`` is a genuine distance:
+
+    * ``None`` (no dated member) → ``0.0`` (oldest).
+    * Otherwise a linear position of ``newest`` between the corpus min/max date
+      by ISO-8601 ordinal day. ``span is None`` or a zero-width span → ``0.0``.
+
+    ISO-8601 dates are ``YYYY-MM-DD`` (lexicographic == chronological); ordinal
+    days come from :meth:`datetime.date.fromisoformat`, so this is model-free.
+    """
+    if newest is None or span is None:
+        return 0.0
+    lo, hi = span
+    lo_ord = date.fromisoformat(lo).toordinal()
+    hi_ord = date.fromisoformat(hi).toordinal()
+    if hi_ord == lo_ord:
+        return 0.0
+    pos = (date.fromisoformat(newest).toordinal() - lo_ord) / (hi_ord - lo_ord)
+    # Clamp defensively; all real inputs already fall in range.
+    return float(min(1.0, max(0.0, pos)))
+
+
 def build_naive_groups(
     image_ids: list[str],
     embeddings: np.ndarray,
@@ -72,7 +113,7 @@ def build_naive_groups(
     *,
     top_k: int,
 ) -> list[dict[str, Any]]:
-    """Build naive cosine-neighbour groups with modal cluster + recency rank.
+    """Build naive cosine-neighbour groups with modal cluster + recency.
 
     Each group is an anchor image (in input order) plus its similarity
     neighbours from ``build_similarity_edges``. Groups with identical member
@@ -80,9 +121,15 @@ def build_naive_groups(
     by symmetric neighbourhoods. Returns one dict per distinct group::
 
         {"group_id": str, "image_ids": tuple[str, ...],
-         "cluster_id": int, "recency": int}
+         "cluster_id": int, "recency": float}
+
+    ``recency`` is the group's newest ``captured_at`` normalized to ``[0, 1]``
+    over the corpus captured_at range (``None`` → oldest = ``0.0``) — the SAME
+    scale the matcher computes for an engine bridge, so the two are directly
+    comparable (see :func:`_recency_norm`).
     """
     captured_at = {m["image_id"]: m["captured_at"] for m in metadata}
+    span = _captured_at_range(captured_at)
 
     normalized = l2_normalize(embeddings)
     edges = build_similarity_edges(
@@ -97,8 +144,6 @@ def build_naive_groups(
 
     groups: list[dict[str, Any]] = []
     seen_members: set[frozenset[str]] = set()
-    # First pass: collect member sets + newest date, in deterministic anchor order.
-    raw_groups: list[tuple[str, tuple[str, ...], str | None]] = []
     for anchor in image_ids:
         if not neighbours[anchor]:
             continue  # an isolated image forms no cosine-neighbour group
@@ -107,26 +152,14 @@ def build_naive_groups(
         if key in seen_members:
             continue
         seen_members.add(key)
-        raw_groups.append((anchor, tuple(members), _newest_captured_at(members, captured_at)))
-
-    # recency rank: ordinal position of the group's newest date across ALL
-    # groups, oldest -> 0. None (no dated member) sorts oldest. Ties share the
-    # ordinal index of their sorted position; sort is stable on group_id so the
-    # ranking is deterministic.
-    def _recency_key(idx: int) -> tuple[bool, str, str]:
-        anchor, _members, newest = raw_groups[idx]
-        return (newest is not None, newest or "", anchor)
-
-    order = sorted(range(len(raw_groups)), key=_recency_key)
-    recency_rank: dict[int, int] = {idx: rank for rank, idx in enumerate(order)}
-
-    for idx, (anchor, group_members, _newest) in enumerate(raw_groups):
+        group_members = tuple(members)
+        newest = _newest_captured_at(members, captured_at)
         groups.append(
             {
                 "group_id": anchor,
                 "image_ids": group_members,
                 "cluster_id": _modal_cluster(list(group_members), image_to_cluster),
-                "recency": recency_rank[idx],
+                "recency": _recency_norm(newest, span),
             }
         )
     return groups
@@ -155,31 +188,30 @@ def min_spread_ok(centroids: np.ndarray, *, floor: float) -> bool:
     return bool(float(dists.min()) >= floor)
 
 
-def _covariate_distance(bridge: ScoredBridge, group: dict[str, Any], *, recency_span: int) -> float:
+def _covariate_distance(
+    bridge: ScoredBridge, group: dict[str, Any], *, bridge_recency: float
+) -> float:
     """Match-covariate distance over cluster + recency ONLY (§13: no aesthetics).
 
     Two normalized axes combined as a Euclidean distance, both in ``[0, 1]``:
 
     * **cluster** (primary): ``0`` when the bridge spans the group's modal
       cluster, else ``1`` (categorical mismatch).
-    * **recency** (secondary): the group's recency rank normalized by the rank
-      span. The engine bridge carries no recency of its own, so recency enters
-      as a group-side covariate that prefers the more recent group (larger
-      rank, smaller term) among otherwise cluster-equal candidates — engine
-      bridges surface from recent corpus activity, so a recent naive partner is
-      the closer covariate match. With span 0 (one group) recency is inert.
+    * **recency** (secondary): ``|bridge_recency - group_recency|`` — a genuine
+      BILATERAL distance between the bridge's own recency (newest member
+      ``captured_at`` on the corpus ``[0, 1]`` scale) and the group's recency on
+      the SAME scale. A bridge prefers a candidate group of MATCHING vintage,
+      not merely the newest group.
     """
     cluster_mismatch = 0.0 if group["cluster_id"] in bridge.bridge.cluster_ids else 1.0
-    if recency_span > 0:
-        recency_term = 1.0 - group["recency"] / recency_span
-    else:
-        recency_term = 0.0
+    recency_term = abs(bridge_recency - group["recency"])
     return float(np.hypot(cluster_mismatch, recency_term))
 
 
 def match_engine_to_naive(
     scored_bridges: list[ScoredBridge],
     naive_groups: list[dict[str, Any]],
+    metadata: list[MetaRecord],
     *,
     seed: int,
 ) -> tuple[list[MatchedPair], int, int]:
@@ -187,9 +219,12 @@ def match_engine_to_naive(
 
     Rank PASS-eligible bridges by ``surprise`` desc; for each, draw the unused
     naive group that (a) shares no ``image_id`` with the bridge and (b)
-    minimizes covariate distance over cluster + recency only. Ties break
-    lexicographically on ``group_id``; residual ties use ``random.Random(seed)``.
-    A bridge with no admissible group is a non-counting leftover (dropped).
+    minimizes covariate distance over cluster + recency only. Recency is a
+    BILATERAL distance: each bridge's own recency (newest member ``captured_at``
+    on the corpus ``[0, 1]`` scale, from ``metadata``) is compared against each
+    candidate group's recency on the SAME scale. Ties break lexicographically on
+    ``group_id``; residual ties use ``random.Random(seed)``. A bridge with no
+    admissible group is a non-counting leftover (dropped).
 
     Returns ``(pairs, realized_N_c, dropped_count)``.
     """
@@ -198,13 +233,23 @@ def match_engine_to_naive(
     # surprise desc; entity name as a stable secondary key for equal surprise.
     eligible.sort(key=lambda sb: (-sb.surprise, sb.bridge.entity))
 
-    recency_span = max((g["recency"] for g in naive_groups), default=0)
+    # Bridge recency lives on the SAME corpus scale as the group recency, so the
+    # two are directly comparable as a covariate distance.
+    captured_at = {m["image_id"]: m["captured_at"] for m in metadata}
+    span = _captured_at_range(captured_at)
     used: set[str] = set()
     pairs: list[MatchedPair] = []
     dropped = 0
 
     for bridge in eligible:
         bridge_images = set(bridge.bridge.image_ids)
+        # A bridge member missing from metadata contributes no date (treated as
+        # undated); recency for an all-undated bridge is 0.0 (oldest), matching
+        # the group-side convention.
+        bridge_newest = _newest_captured_at(
+            [iid for iid in bridge.bridge.image_ids if iid in captured_at], captured_at
+        )
+        bridge_recency = _recency_norm(bridge_newest, span)
         candidates = [
             g
             for g in naive_groups
@@ -220,7 +265,7 @@ def match_engine_to_naive(
         # before the lexicographic sort so the resolution path is the documented
         # one and never touches global np.random.
         scored = [
-            (_covariate_distance(bridge, g, recency_span=recency_span), g["group_id"], g)
+            (_covariate_distance(bridge, g, bridge_recency=bridge_recency), g["group_id"], g)
             for g in candidates
         ]
         min_dist = min(s[0] for s in scored)
@@ -246,6 +291,7 @@ def match_engine_to_naive(
 def count_constructible_matched_comparisons(
     scored_bridges: list[ScoredBridge],
     naive_groups: list[dict[str, Any]],
+    metadata: list[MetaRecord],
     *,
     seed: int,
 ) -> int:
@@ -253,6 +299,8 @@ def count_constructible_matched_comparisons(
 
     Identical to the middle value of :func:`match_engine_to_naive` on the same
     fixture: the count of admissible no-shared-image matched comparisons.
+    Recency only reorders WHICH admissible group a bridge takes, never whether a
+    pair is constructible, so this still equals the realized ``N_c``.
     """
-    _pairs, n_c, _dropped = match_engine_to_naive(scored_bridges, naive_groups, seed=seed)
+    _pairs, n_c, _dropped = match_engine_to_naive(scored_bridges, naive_groups, metadata, seed=seed)
     return n_c
