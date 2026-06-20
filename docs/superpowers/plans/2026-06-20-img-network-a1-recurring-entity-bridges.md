@@ -16,11 +16,13 @@
 
 Every task's requirements implicitly include this section. Values copied verbatim from the spec.
 
-- **Dependency pins (load-bearing):** `numpy>=1.24.0,<2` (numpy 2.x breaks the connections package), `transformers>=4.30.0,<5` (5.x breaks `extract_clip`). Never relax. Any new dep forcing `numpy>=2` is rejected.
+- **Dependency pins (load-bearing):** `numpy>=1.24.0,<2` (numpy 2.x breaks the connections package), `transformers>=4.30.0,<5` (5.x breaks `extract_clip`). Never relax. Any new dep forcing `numpy>=2` is rejected. **`click>=8.1` is now an explicit pin** (spaCy imports `click` at module load but modern `typer` no longer declares it — a clean venv breaks without it; verified by the Checker). **`pandas` is pinned to the resolved version** (it arrives as a `statsmodels` transitive at its newest major under `numpy<2` purely by resolver chance).
 - **Model-free scoring path (§5.6.1, §12.1):** `bridge.py`, `surprise.py`, `diversity.py`, `a1_match.py`, `a1_cards.py`, `a1_rating.py`, `a1_verdict.py`, `a1_freeze.py`, `a1_types.py` MUST import without `torch`. Enforced by a subprocess guard (`assert 'torch' not in sys.modules`) over **all** of them. VLM/CLIP/OCR/spaCy/sklearn code lives only behind the extractor/embedder/clusterer seam and is never imported by the scoring path.
 - **Fixed-bound surprise normalization (§3.2):** `rarity_norm = rarity/log(N_photos)`, `dist_norm = context_distance/2`, `surprise = round(rarity_norm × dist_norm, 6)`. **NEVER** per-pool min-max.
 - **Determinism (§12.4):** a single master `SEED` feeds the clusterer (+UMAP `random_state` if used), MMR, **matching**, and card permutation; per-trial randomness uses `random.Random(SEED + trial_index)`; **never** global `np.random`. Same input → byte-identical `connections.json` (sans `generated_at`) + identical hash, across the **full** cluster→bridge→score→mmr→match→cards path.
 - **Pre-registration (§5.4, §12.4):** the frozen config block + frozen canonical map + SHA-256 over `(sorted canonical manifests, embeddings.npy, embedding_index.json, frozen config)` is the pre-registration. Thresholds + canonical map freeze on a **tuning slice** never inspected during rating. **Re-tuning §3 floors to hit `N_c` is forbidden.**
+- **Corpus partition — tuning ⟂ rater (Rev 3 / Checker C1):** the acquired corpus is **deterministically split (by SEED, at the `image_id` level) into a tuning slice and a rater slice that are provably disjoint** (Task 19). The canonical-map review, threshold/percentile-`P` freezing, and gold-pair construction use the **tuning slice only**; bridge-detection→matching→comparisons (the rated set) and the realized constructible-`N_c` count use the **rater slice only**. Percentile rank `P` is frozen on the tuning slice but *realized* on the rater slice (the documented §12.4 exception). **A0's already-owner-seen 196 photos are quarantined from the rater slice** (Checker H7). Without this split the pre-registration is a same-data fit — the forking-paths void A0 was killed for.
+- **Embed-once hash invariant (Rev 3 / Checker low):** `embeddings.npy` is generated **exactly once per corpus** and is an immutable input to the frozen-manifest path; **never regenerate it after the pre-registration commit** (CLIP on MPS/GPU is float-nondeterministic, so a re-embed silently changes the hash without any determinism test catching it — those use a fixed embeddings fixture). Re-embedding stays off the rating + determinism paths.
 - **Tiered `N_c` (§5.4):** primary `N_c=60` @ 70% (power ≈0.84); yield-fallback `N_c=30` @ 75% (≈0.80); tier selected by the **value-blind** §6.1 constructible-matched-comparison count, frozen before rating. Below 30 → no formal gate. The dispreferred `(30, 70%)` triple (power ≈0.59) is the stat-power **negative control**, never a real tier.
 - **Gate eligibility (§3.5, §3.3):** PASS-eligible iff **identity-meaningful** (proper noun / OCR text / distinctive instance) **AND** (≥3 distinct participating clusters **OR** a 2-cluster bridge whose `context_distance` exceeds the **Pth percentile of the rater corpus's inter-centroid distribution**, rank P frozen on the tuning slice). Generic-noun bridges are computed/reported but never PASS-eligible.
 - **Provenance gate (§7, §8 crit-6):** every PASS-driving bridge is bucketed by provenance (`generic` / `proper_noun` / `landmark` / `brand` / `ocr_text`); a win carried **solely** by world-knowledge buckets is labelled a **VLM-capability result**, not a wedge PASS.
@@ -88,7 +90,8 @@ Every task's requirements implicitly include this section. Values copied verbati
 
 **Files:** Modify `requirements*.txt` (only if uncommenting extras). Create `tests/test_a1_imports.py`. Modify `Makefile`, `pyproject.toml`.
 
-- [ ] **Step 1: Install** — `PATH="$(pwd)/.venv/bin:$PATH" python -m pip install -r requirements.txt -r requirements-dev.txt && PATH="$(pwd)/.venv/bin:$PATH" python -m spacy download en_core_web_sm`.
+- [ ] **Step 1: Pin + install** — first add `click>=8.1` to `requirements.txt` (next to the `spacy` line) and pin the resolved `pandas` (e.g. `pandas>=2.2,<3` or the exact resolved version) to `requirements-dev.txt` (statsmodels transitive). Then `PATH="$(pwd)/.venv/bin:$PATH" python -m pip install -r requirements.txt -r requirements-dev.txt && PATH="$(pwd)/.venv/bin:$PATH" python -m spacy download en_core_web_sm`.
+- [ ] **Step 1b: Clean-venv pin check (Checker H1)** — verify the install in a *throwaway empty venv*, not just the populated `.venv`, so the accidental incumbent `click` doesn't mask the gap: `python3.11 -m venv /tmp/a1-clean && /tmp/a1-clean/bin/pip install -r requirements.txt -r requirements-dev.txt && /tmp/a1-clean/bin/python -c "import spacy, click, pandas, sklearn, statsmodels.api"` → must import cleanly. Discard `/tmp/a1-clean` after.
 - [ ] **Step 2: (macOS) OCR extra** — `PATH="$(pwd)/.venv/bin:$PATH" python -m pip install "ocrmac>=1.0" "pyobjc-framework-Vision"` (OCR is fixture-stubbed in tests; install only for the real extraction run).
 - [ ] **Step 3: Write `tests/test_a1_imports.py`**
 
@@ -108,7 +111,7 @@ def test_transformers_below_5():
     assert int(t.__version__.split(".")[0]) < 5
 
 
-@pytest.mark.parametrize("mod", ["sklearn", "scipy", "statsmodels.api", "rapidfuzz", "spacy"])
+@pytest.mark.parametrize("mod", ["sklearn", "scipy", "statsmodels.api", "rapidfuzz", "spacy", "click", "pandas"])
 def test_core_a1_deps_import(mod):
     importlib.import_module(mod)
 
@@ -738,6 +741,51 @@ def test_scoring_path_is_model_free():
 
 ---
 
+# REV 3 ADDENDUM — new tasks, deltas, and the HUMAN/OPS track (from the Checker checkpoint)
+
+> These additions close the 3 critical + remaining high/medium Checker findings. **Execution order:** Task 19 (partition) is pure code and belongs in the CODE track but its *data application* is at Task 16; Task 20 extends Tasks 12/13 and is required before any rating is collected. The existing Tasks 8/12/13/16 are amended per the **Deltas** list.
+
+## Task 19 (NEW — C1): Corpus partition — tuning ⟂ rater slice (`a1_split.py`) — model-free
+
+**Files:** Create `src/connections/a1_split.py`, `tests/test_a1_split.py`. Modify Makefile + pyproject.
+
+**Interfaces — Produces:**
+- `partition_corpus(image_ids: list[str], *, seed: int, tuning_frac: float, exclude: set[str] = frozenset()) -> tuple[list[str], list[str]]` → `(tuning_ids, rater_ids)`, deterministic under `seed`, provably disjoint; `exclude` (the A0-seen 196 `image_id`s) is removed from the **rater** slice (quarantine, Checker H7) and may seed the tuning slice.
+- `assert_disjoint(tuning_ids, rater_ids) -> None` (raises if the sets intersect).
+- `gold_eligible_bridges(tuning_ids, all_bridges) -> list[Bridge]` → bridges whose `image_ids ⊆ tuning_ids` (so gold pairs are tuning-slice-only, §5.5).
+
+- [ ] **Step 1: Failing tests** — deterministic split under seed; `tuning ∩ rater == ∅`; `exclude` ids never appear in `rater_ids`; `gold_eligible_bridges` returns only tuning-contained bridges; re-running with the same seed reproduces the partition. **Step 2: Run → FAIL. Step 3: Implement** (seeded `random.Random(seed)` shuffle + slice; pure). **Step 4: Wire + run → PASS;** mypy clean. **Step 5: Commit** — `feat(a1): corpus tuning⟂rater partition + disjointness`.
+
+## Task 20 (NEW — C2): Multi-rater collection + ingest + majority-collapse (extends `a1_rating.py`) — model-free
+
+**Files:** Modify `src/connections/a1_rating.py` (+ the Task 12 instrument). Create `tests/test_a1_multirater.py`. Modify Makefile + pyproject.
+
+**Interfaces — Produces:**
+- The 2AFC instrument (Task 12) exports a **per-rater** log keyed to a `rater_id` (one file per rater), with **forced binary choice**, the **per-real-trial manipulation question** ("which card was the engine?"), and **`localStorage` reload-persistence** (Checker H6 — A0's grid has none).
+- `load_rater_logs(dir: Path) -> dict[str, list[dict]]` → `{rater_id: [rating rows]}` (one file per rater).
+- `collapse_to_majority(logs_by_rater: dict[str, list[dict]], *, never_displayed_key) -> tuple[int, int]` → `(engine_majority_wins, n_c)` over **real** comparisons, majority vote across the **odd** rater set (no ties), dropping attention-floor-failing raters (§5.5). This is the producer of the PRIMARY binomial's input — the most load-bearing aggregation in the experiment.
+
+- [ ] **Step 1: Failing tests** — `collapse_to_majority` over 3 fixture raters → correct `engine_majority_wins`/`n_c` (gold excluded, ties impossible at odd R); a rater below the gold attention floor is dropped; `load_rater_logs` reads one-file-per-rater; the rendered instrument HTML contains the persistence hook + the second (manipulation) question and still passes the §12.7 leak invariants (no `arm/score/engine` substrings). **Step 2: Run → FAIL. Step 3: Implement. Step 4: Wire + run → PASS;** mypy clean. **Step 5: Commit** — `feat(a1): multi-rater per-rater logs + majority-vote collapse + persistent 2AFC`.
+
+## Deltas to existing tasks (Rev 3)
+
+- **Task 6 (surprise) / Task 16:** add a `captured_at` **coverage check** on the rater corpus (Checker low) — if coverage is low, record whether `recency` stays a match covariate or falls back to file-mtime, frozen in config. (A0 had 100% coverage; a heterogeneous Drive pull may not.)
+- **Task 8 (feasibility):** make **noise %** (HDBSCAN `-1` fraction) a **first-class probe output**; treat `>30%` noise as a feasibility signal, not just cluster-count ≥5–6 (Checker medium — the real 196 set drops 38% to noise under `leaf`). Also print the provenance breakdown. **The 196-photo run is a cheap GO/NO-GO smoke only; the binding tier decision is re-made on the real corpus (Task 16) before freeze (Checker H4).**
+- **Task 12 (instrument):** superseded-in-part by **Task 20** — the instrument is forced-choice + manipulation-question + `localStorage`-persistent + per-rater export, **not** a mirror of A0's single-rater grid.
+- **Task 13 (verdict):** **guard GEE against NaN / non-convergence** (perfectly-separated tables return `NaN`; realistic ones emit `IterationLimitWarning`) — report `gee_intercept/gee_p = None` with a "non-converged/separable" note, never let it block or contradict the binomial; build the GEE fixture with realistic per-rater noise (not perfect separation). Consume `collapse_to_majority`'s output for `engine_majority_wins`.
+- **Task 16 (corpus):** (a) run **`python main.py preflight`** before embedding and decide HEIC handling up front (add `pillow-heif` + `.heic/.heif`, or accept + **record** the drop) — iPhone/Drive photos are commonly HEIC and A0's preflight hard-errors on them (Checker medium); (b) apply **Task 19's partition** (carve tuning ⟂ rater, quarantine A0-seen ids); (c) **re-count constructible matched comparisons AFTER the human canonical review** and before freezing the tier — if it drops below the probe-selected tier, re-select the tier *downward from the reviewed count* or enlarge the corpus; **never re-tune thresholds** (Checker H5).
+
+## HUMAN/OPS track (parallel to the CODE track — owner: the human; gates Task 8 / rating)
+
+> The gate's true critical path runs through these, not the code. The central node tracks them; they must clear before the points noted.
+
+1. **VLM provisioning + consent (H2) — gates Task 8.** Provision the chosen backend's API key (Anthropic `claude-haiku-4-5-20251001` or Gemini 2.5 Flash), install + pin the SDK under `numpy<2`, and **confirm a no-train / zero-retention tier** before any personal photo egresses. Run a 1-image auth smoke before the $0.20 feasibility batch so the fork fails fast on a missing key. (Env scan: no `ANTHROPIC_API_KEY`/`GEMINI_API_KEY`; only `ANTHROPIC_BASE_URL` set — confirm what that endpoint's retention policy is.)
+2. **Rater recruitment (H3) — gates rating, start NOW in parallel.** Identify 4–5 candidate raters (≥1 non-photographer, owner excluded), draft the blinding brief + gold/attention instructions, estimate per-rater time at the selected `N_c` (~63+ forced choices + manipulation questions), confirm availability. "Recruitment complete" must clear before the rater corpus is frozen. A 2-rater run is a non-gating pilot, never a PASS.
+3. **Corpus acquisition + A0 quarantine (H7/H4) — gates Task 16.** Acquire ≥500–1000 photos from the Drive folder in **natural form (no month-bucketing)**; validate Drive reachability + rough count first; quarantine the A0-seen 196 ids from the rater slice. Decide whether the binding feasibility/tier decision waits for this corpus (recommended) or uses the 196 smoke.
+4. **Scope/time realism:** the post-Task-8 half is dominated by human/ops work (recruitment, paid batch, canonical review, multi-rater collection, the 12-row manual gate). Confirm the **week-2 novelty pass is NOT collected for the gate** (compute from a single artifact or drop) to keep a 1-week serial dependency off the critical path.
+
+---
+
 ## Appendix — Self-learning loop = Gate-B+ FUTURE phase (decoupled; NOT built here)
 
 Per the user's decision, the self-learning loop is **explicitly deferred** and kept **cleanly decoupled** from A1 so it never contaminates A1's frozen pre-registration.
@@ -757,5 +805,6 @@ Per the user's decision, the self-learning loop is **explicitly deferred** and k
 
 ---
 *Loop log:*
+- *Rev 3 (2026-06-20) — adversarial Checker panel (resource / logical-flaw / blind-spot lenses; central-node integration): verdict PROCEED-WITH-CHANGES. Dep stack empirically verified under numpy<2. Added Task 19 (tuning⟂rater partition — closes the C1 forking-paths void), Task 20 (multi-rater collection + majority-collapse — the missing PRIMARY-stat input), `click`/`pandas` pins + clean-venv check (H1), corpus-partition + embed-once Global Constraints, and Deltas (noise% feasibility output, GEE-NaN guard, HEIC preflight, post-review N_c recount, captured_at coverage). Documented the HUMAN/OPS track (VLM provisioning+consent, recruitment, corpus+A0 quarantine) as the gate's true critical path.*
 - *Rev 1 (2026-06-20) — authored from the converged spec, grounded in recon of A0 seams.*
 - *Rev 2 (2026-06-20) — adversarial maker-checker review (5 critics): applied 14 must-fix + meaningful should-fix. Built the previously-missing §8 crit-6 provenance stratification, §3.3 2-cluster percentile PASS-eligibility, §5.7 novelty-decay, GEE long-table producer, §5.2 manipulation-check + re-blind script, `build_naive_groups`, `MatchedPair`, `display_label` wiring, diagnostic stats (Wilson/Cohen's h/Fleiss κ), gold tuning-slice construction. Fixed: leak-test bare `"arm"`, model-free guard now covers `a1_rating`, determinism path includes matching, `_v` base uses a legitimate tier, Embedder test resolved as N/A (A0 coverage), Task 18 gains Row 0 + Row 12, gate-wiring instruction de-duplicated.*
