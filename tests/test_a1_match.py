@@ -68,7 +68,9 @@ METADATA: list[MetaRecord] = [
 ]
 
 
-def _scored(entity: str, image_ids: tuple[str, ...], surprise: float, *, eligible: bool):
+def _scored(
+    entity: str, image_ids: tuple[str, ...], surprise: float, *, eligible: bool
+) -> ScoredBridge:
     """Build a ScoredBridge with the given image_ids, surprise, and eligibility."""
     bridge = Bridge(
         entity=entity,
@@ -94,7 +96,7 @@ def _scored(entity: str, image_ids: tuple[str, ...], surprise: float, *, eligibl
 # --------------------------------------------------------------------------- #
 
 
-def test_build_naive_groups_attaches_cluster_and_recency():
+def test_build_naive_groups_attaches_cluster_and_recency() -> None:
     groups = build_naive_groups(IMAGE_IDS, EMB, IMAGE_TO_CLUSTER, METADATA, top_k=5)
 
     # Two cosine-neighbour groups, one anchored in each triangle.
@@ -125,7 +127,7 @@ def test_build_naive_groups_attaches_cluster_and_recency():
     assert len(by_anchor) == len(groups)  # group_ids unique
 
 
-def test_build_naive_groups_recency_none_sorts_oldest():
+def test_build_naive_groups_recency_none_sorts_oldest() -> None:
     # A group consisting only of images with None captured_at must rank as the
     # oldest (smallest recency rank) and must not raise.
     image_ids = ["i2", "i0", "i1", "i3", "i4", "i5"]
@@ -149,7 +151,7 @@ def test_build_naive_groups_recency_none_sorts_oldest():
 # --------------------------------------------------------------------------- #
 
 
-def test_bridge_with_no_nonshared_partner_is_leftover():
+def test_bridge_with_no_nonshared_partner_is_leftover() -> None:
     # Only one naive group exists (triangle A). A bridge whose images are
     # exactly that group's anchor images shares an image with the ONLY group,
     # so it has no admissible partner -> dropped leftover, N_c = 0.
@@ -166,7 +168,7 @@ def test_bridge_with_no_nonshared_partner_is_leftover():
     assert dropped == 1
 
 
-def test_realized_nc_counts_only_admissible_pairs():
+def test_realized_nc_counts_only_admissible_pairs() -> None:
     groups = build_naive_groups(IMAGE_IDS, EMB, IMAGE_TO_CLUSTER, METADATA, top_k=5)
     # b_hi: images outside both groups -> admissible against either group.
     # b_lo: shares no image either -> admissible against the remaining group.
@@ -196,7 +198,7 @@ def test_realized_nc_counts_only_admissible_pairs():
         assert np.isfinite(p.covariate_distance)
 
 
-def test_leftover_counted_when_groups_exhausted():
+def test_leftover_counted_when_groups_exhausted() -> None:
     # Three PASS-eligible bridges but only two groups -> one bridge has no
     # remaining admissible group (groups are consumed) -> dropped.
     groups = build_naive_groups(IMAGE_IDS, EMB, IMAGE_TO_CLUSTER, METADATA, top_k=5)
@@ -212,7 +214,7 @@ def test_leftover_counted_when_groups_exhausted():
     assert {p.engine.bridge.entity for p in pairs} == {"b1", "b2"}
 
 
-def test_greedy_deterministic_under_seed():
+def test_greedy_deterministic_under_seed() -> None:
     groups = build_naive_groups(IMAGE_IDS, EMB, IMAGE_TO_CLUSTER, METADATA, top_k=5)
     bridges = [
         _scored("b1", ("z0", "z1"), surprise=0.9, eligible=True),
@@ -230,7 +232,7 @@ def test_greedy_deterministic_under_seed():
     assert key1 == key2
 
 
-def test_constructible_count_equals_realized_nc():
+def test_constructible_count_equals_realized_nc() -> None:
     groups = build_naive_groups(IMAGE_IDS, EMB, IMAGE_TO_CLUSTER, METADATA, top_k=5)
     bridges = [
         _scored("b1", ("z0", "z1"), surprise=0.9, eligible=True),
@@ -243,7 +245,7 @@ def test_constructible_count_equals_realized_nc():
     assert count == n_c
 
 
-def test_recency_is_a_bilateral_distance_not_newest_group_bias():
+def test_recency_is_a_bilateral_distance_not_newest_group_bias() -> None:
     # PIN: recency is a genuine bridge<->group distance, NOT a "prefer newest
     # group" tiebreaker. Two candidate groups TIE on cluster; one is an OLD
     # vintage, one is the NEWEST vintage. An OLD-vintage bridge must pick the
@@ -302,7 +304,7 @@ def test_recency_is_a_bilateral_distance_not_newest_group_bias():
 # --------------------------------------------------------------------------- #
 
 
-def test_inter_centroid_distances_and_spread():
+def test_inter_centroid_distances_and_spread() -> None:
     # Two centroids at unit distance, one pair only.
     centroids = np.array([[0.0, 0.0], [3.0, 4.0]], dtype=np.float64)
     dists = inter_centroid_distances(centroids)
@@ -319,7 +321,7 @@ def test_inter_centroid_distances_and_spread():
 # --------------------------------------------------------------------------- #
 
 
-def test_a1_match_module_is_model_free():
+def test_a1_match_module_is_model_free() -> None:
     code = (
         "import src.connections.a1_match, sys; "
         "assert 'torch' not in sys.modules, sorted(sys.modules)"

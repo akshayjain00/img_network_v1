@@ -58,6 +58,18 @@ def test_apply_canonical_map_maps_each_image_to_canonical_forms():
     assert by_image["b"] == ["coffee mug"]  # cofee mug -> coffee mug (most-common form)
 
 
+def test_canonical_path_preserves_capitalization_signal():
+    # Regression guard: the provenance classifier keys off SURFACE CAPITALIZATION,
+    # so the merge must NOT lowercase the canonical form. Run the classifier on a
+    # real build_canonical_map OUTPUT (not a hand-written literal): the capitalized
+    # surface form is the majority here, so it must win the cluster and survive as
+    # "Eiffel Tower" -> proper_noun. If canonicalization ever lowercased the
+    # canonical form, this would collapse to "generic" and fail.
+    cmap = build_canonical_map(["Eiffel Tower", "eiffel tower", "Eiffel Tower"])
+    assert cmap["Eiffel Tower"] == "Eiffel Tower"  # casing preserved through merge
+    assert classify_provenance(cmap["Eiffel Tower"], set()) == "proper_noun"
+
+
 def test_is_identity_meaningful_per_section_3_5():
     ocr = {"porter"}
     assert is_identity_meaningful("porter", ocr) is True  # in OCR set
