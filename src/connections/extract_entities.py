@@ -79,7 +79,11 @@ def parse_ocr_response(raw: list[dict[str, Any]], *, conf_floor: float = 0.5) ->
 
     Each well-formed span needs a string ``text``, a numeric ``conf``, and a
     ``bbox`` list of numbers. Spans with ``conf < conf_floor`` are dropped, as
-    are malformed entries. The result is order-preserving.
+    are malformed entries. The result is order-preserving. ``text`` is coerced
+    to a NATIVE ``str``: a backend may return a ``str`` look-alike that passes
+    ``isinstance(_, str)`` but is not the native type (macOS Vision via ocrmac
+    returns ``objc.pyobjc_unicode``), which the downstream spaCy tokenizer
+    rejects with ``expected str``.
     """
     if not isinstance(raw, list):
         return []
@@ -100,7 +104,7 @@ def parse_ocr_response(raw: list[dict[str, Any]], *, conf_floor: float = 0.5) ->
             continue
         if float(conf) < conf_floor:
             continue
-        spans.append(OcrSpan(text=text, conf=float(conf), bbox=[float(c) for c in bbox]))
+        spans.append(OcrSpan(text=str(text), conf=float(conf), bbox=[float(c) for c in bbox]))
     return spans
 
 

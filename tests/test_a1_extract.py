@@ -32,6 +32,18 @@ def test_ocr_drops_low_confidence():
     assert [s["text"] for s in parse_ocr_response(raw, conf_floor=0.5)] == ["PORTER"]
 
 
+def test_ocr_text_coerced_to_native_str():
+    # macOS Vision (ocrmac) returns objc.pyobjc_unicode: it passes
+    # isinstance(_, str) but is not the native type, and the downstream spaCy
+    # tokenizer rejects it with "expected str". A str subclass reproduces the
+    # shape (isinstance True, type() is not str); the parser must coerce.
+    class StrLike(str):
+        pass
+
+    span = parse_ocr_response([{"text": StrLike("PORTER"), "conf": 0.9, "bbox": [0, 0, 1, 1]}])[0]
+    assert span["text"] == "PORTER" and type(span["text"]) is str
+
+
 def test_vlm_garbage_returns_empty():
     assert parse_vlm_response({"x": 1}) == [] and parse_vlm_response({}) == []
 
