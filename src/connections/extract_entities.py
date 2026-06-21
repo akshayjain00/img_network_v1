@@ -48,11 +48,12 @@ _OPENAI_MODEL = "gpt-4o-mini"
 _GEMINI_MODEL = "gemini-2.5-flash"
 _OPENAI_MAX_PX = 512
 _OPENAI_PROMPT = (
-    "List the distinct, concrete visual entities in this photo — objects, "
-    "places, landmarks, brands, distinctive items — as a JSON object "
-    '{"entities": [...]} of short lowercase noun phrases. Be specific (e.g. '
-    "'red ceramic mug' not 'mug') but DO NOT hallucinate things you don't see. "
-    "Include clearly legible text as separate entries."
+    "List the distinct, concrete visual entities in this photo — physical "
+    "objects, places, landmarks, and brands — as a JSON object "
+    '{"entities": [...]} of short noun phrases. Name specific, recognizable '
+    "instances explicitly (a brand, place, or product name) and be specific "
+    "(e.g. 'ceramic mug' not 'mug'), but DO NOT hallucinate things you don't "
+    "see. Do NOT transcribe on-image text — that is captured separately."
 )
 
 

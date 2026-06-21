@@ -7,8 +7,8 @@ composable pieces all live in ``src/connections/*`` and are unit-tested there; w
 only sequence them and print a report.
 
 This is a SMOKE on the A0 196 set: nothing here is frozen or pre-registered. The
-binding tier decision is taken later on the real >=500-1000 corpus. OCR is skipped
-(VLM-only) for the smoke — see the report note.
+binding tier decision is taken later on the real >=500-1000 corpus. OCR is ON
+(macOS Vision via ocrmac); on-image text feeds the §3.5 identity set.
 
 Run:
     PATH="$(pwd)/.venv/bin:$PATH" python scripts/a1_feasibility_probe.py
@@ -23,7 +23,7 @@ import numpy as np
 from src.connections import a1_match, bridge, canonicalize, cluster, surprise
 from src.connections.a1_types import FrozenConfig
 from src.connections.engine import l2_normalize
-from src.connections.extract_entities import extract_corpus, openai_vlm
+from src.connections.extract_entities import extract_corpus, ocrmac_ocr, openai_vlm
 from src.connections.io import load_aligned
 
 SEED = 7
@@ -51,17 +51,21 @@ def main() -> None:
     # 3. image_id -> cluster_id map (metadata row order == embedding row order).
     image_to_cluster = cluster.labels_to_image_cluster_map(image_ids, labels)
 
-    # 4. Extract entities via the OpenAI VLM (OCR skipped for the smoke — VLM-only).
+    # 4. Extract entities via the OpenAI VLM + on-device macOS Vision OCR (ocrmac).
+    #    High-conf OCR text is appended to entities by build_entity_record and
+    #    retained as ocr_text spans (which seed the §3.5 identity ocr_terms below).
     records = extract_corpus(
         Path("data"),
         Path("input_images"),
         vlm_fn=openai_vlm,
-        ocr_fn=lambda p: [],
+        ocr_fn=ocrmac_ocr,
         conf_floor=0.5,
     )
     record_dicts = [dict(r) for r in records]
     all_raw_entities = [e for r in record_dicts for e in r["entities"]]
     n_raw = len(set(all_raw_entities))
+    n_ocr_spans = sum(len(r["ocr_text"]) for r in record_dicts)
+    n_images_with_ocr = sum(1 for r in record_dicts if r["ocr_text"])
 
     # 5. Canonicalize + invert.
     cmap = canonicalize.build_canonical_map(all_raw_entities)
@@ -69,8 +73,14 @@ def main() -> None:
     e2i = canonicalize.entity_to_images(canonical_by_image)
     n_canonical = len(e2i)
 
-    # 6. Identity + provenance closures (OCR skipped -> empty ocr_terms).
-    ocr_terms: set[str] = set()
+    # 6. Identity + provenance closures. ocr_terms = the corpus's on-image text
+    #    (lowercased), the §3.5 channel by which OCR-derived names are identity-
+    #    meaningful. NOTE: matched as canonical.lower() in ocr_terms; an OCR term
+    #    whose canonical surface shifts under lemmatize/fuzzy-merge is still caught
+    #    by the capitalization channel (place/brand text is capitalized).
+    ocr_terms: set[str] = {
+        span["text"].lower() for r in record_dicts for span in r["ocr_text"]
+    }
     identity_fn = canonicalize.make_identity_fn(ocr_terms)
     provenance_fn = lambda e: canonicalize.classify_provenance(e, ocr_terms)  # noqa: E731
 
@@ -139,6 +149,8 @@ def main() -> None:
     print(f"cluster sizes             : {{ {', '.join(f'{c}:{sizes[c]}' for c in real_cluster_ids)} }}")
     print(f"noise (label==-1)         : {n_noise} ({noise_pct:.1f}%)")
     print(f"#raw entities (distinct)  : {n_raw}")
+    print(f"#OCR spans (conf>=0.5)    : {n_ocr_spans} over {n_images_with_ocr}/{n_photos} images")
+    print(f"#OCR terms (identity set) : {len(ocr_terms)}")
     print(f"#canonical entities       : {n_canonical}")
     print(f"#bridges (detection floor): {len(bridges)}")
     print(f"#PASS-eligible bridges    : {len(pass_eligible)}")
@@ -154,8 +166,8 @@ def main() -> None:
     print(f"#naive groups             : {len(naive_groups)}")
     print(f">>> CONSTRUCTIBLE MATCHED COMPARISONS : {constructible}")
     print(f">>> TIER READ : {tier}")
-    print("NOTE: OCR skipped for this smoke (VLM-only). OCR would add "
-          "proper-noun/on-image-text entities, raising identity-meaningful counts.")
+    print("NOTE: OCR ON (macOS Vision via ocrmac). On-image text feeds the §3.5 "
+          "identity set. Still a SMOKE on the A0 196 set — binding tier on the real corpus.")
     print("=" * 64)
 
 
