@@ -23,7 +23,7 @@ import numpy as np
 from src.connections import a1_match, bridge, canonicalize, cluster, surprise
 from src.connections.a1_types import FrozenConfig
 from src.connections.engine import l2_normalize
-from src.connections.extract_entities import extract_corpus, gemini_vlm
+from src.connections.extract_entities import extract_corpus, openai_vlm
 from src.connections.io import load_aligned
 
 SEED = 7
@@ -51,11 +51,11 @@ def main() -> None:
     # 3. image_id -> cluster_id map (metadata row order == embedding row order).
     image_to_cluster = cluster.labels_to_image_cluster_map(image_ids, labels)
 
-    # 4. Extract entities via the Gemini VLM (OCR skipped for the smoke — VLM-only).
+    # 4. Extract entities via the OpenAI VLM (OCR skipped for the smoke — VLM-only).
     records = extract_corpus(
         Path("data"),
         Path("input_images"),
-        vlm_fn=gemini_vlm,
+        vlm_fn=openai_vlm,
         ocr_fn=lambda p: [],
         conf_floor=0.5,
     )
