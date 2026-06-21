@@ -23,12 +23,15 @@ Design notes:
   module level. The module therefore imports cheaply and never pulls torch
   (spaCy core does not, and we do NOT add spacy-transformers).
 * The identity/provenance heuristic keys off SURFACE CAPITALIZATION of the
-  original string, not context-free spaCy POS tags. A decontextualized
-  single-token POS tag from the small model is unreliable (it tags bare ``mug``
-  as PROPN), whereas the extractor's surface form preserves the meaningful
-  signal: ``Eiffel Tower`` / ``Porter`` arrive capitalized, ``mug`` / ``sky`` do
-  not. This is the "capitalized proper noun / multi-word phrase" rule the brief
-  allows, and it is fully deterministic with no model dependency.
+  original string ALONE — any capitalized token marks a proper noun — with the
+  corpus OCR set as the robust secondary channel. The earlier "multi-word phrase"
+  fallback was a defect: it admitted every all-lowercase multi-word generic
+  (``wooden table``, ``red ceramic mug``) as identity-meaningful, corrupting the
+  §3.5 gate; it is removed. spaCy NER was evaluated as an alternative signal and
+  REJECTED — on decontextualized entity phrases it both misses genuine names and
+  false-positives generics — so the identity/provenance path stays model-free
+  (no NER, no network) and fully deterministic. The signal is VLM-casing-dependent
+  (a lowercase genuine name reads as generic); OCR is the robust channel.
 """
 
 from __future__ import annotations
@@ -141,16 +144,17 @@ def entity_to_images(canonical_by_image: dict[str, list[str]]) -> dict[str, set[
 
 
 def _is_proper_noun_surface(canonical: str) -> bool:
-    """True if the surface form reads as a proper noun / distinctive multi-word phrase.
+    """True if the surface form reads as a proper noun: any capitalized token.
 
-    Mechanical and deterministic: any capitalized token (``Porter``,
-    ``Eiffel Tower``) marks a proper noun, and a multi-word phrase is treated as
-    distinctive. A bare lowercase common noun (``mug``, ``sky``) is neither.
+    Mechanical, deterministic, model-free: a token whose first character is
+    uppercase (``Porter``, ``Air India``, ``Eiffel Tower``) marks a proper noun.
+    A purely lowercase phrase — single word (``mug``) OR multi-word (``wooden
+    table``, ``red ceramic mug``) — is NOT a proper noun: per §3.5 a generic
+    common-noun phrase is not identity-meaningful until the deferred visual
+    same-instance check. (The earlier ``len(tokens) > 1`` fallback wrongly
+    admitted every multi-word generic and is removed.)
     """
-    tokens = canonical.split()
-    if any(token[:1].isupper() for token in tokens):
-        return True
-    return len(tokens) > 1
+    return any(token[:1].isupper() for token in canonical.split())
 
 
 def is_identity_meaningful(canonical: str, ocr_terms: set[str]) -> bool:

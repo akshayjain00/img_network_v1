@@ -39,6 +39,9 @@ def test_provenance_buckets():
     assert classify_provenance("porter", {"porter"}) == "ocr_text"
     assert classify_provenance("Eiffel Tower", set()) in {"landmark", "proper_noun"}
     assert classify_provenance("mug", set()) == "generic"
+    # Provenance side of the §3.5 gap: a multi-word all-lowercase generic is
+    # "generic", NOT "proper_noun" (the removed multi-word fallback admitted it).
+    assert classify_provenance("wooden table", set()) == "generic"
 
 
 def test_entity_to_images_inverts():
@@ -73,7 +76,17 @@ def test_canonical_path_preserves_capitalization_signal():
 def test_is_identity_meaningful_per_section_3_5():
     ocr = {"porter"}
     assert is_identity_meaningful("porter", ocr) is True  # in OCR set
-    assert is_identity_meaningful("Eiffel Tower", set()) is True  # multi-word proper noun
+    assert is_identity_meaningful("Eiffel Tower", set()) is True  # capitalized proper noun
     assert is_identity_meaningful("Porter", set()) is True  # capitalized proper noun
     assert is_identity_meaningful("mug", set()) is False  # bare generic noun
     assert is_identity_meaningful("sky", set()) is False  # bare generic noun
+    # Multi-word ALL-LOWERCASE phrases are generic, not proper nouns: per §3.5 a
+    # generic common-noun phrase is not identity-meaningful until the deferred
+    # visual same-instance check. (Pins the removed `len(tokens) > 1` defect.)
+    assert is_identity_meaningful("wooden table", set()) is False
+    assert is_identity_meaningful("green trees", set()) is False
+    assert is_identity_meaningful("red ceramic mug", set()) is False  # §3.5's own example
+    assert is_identity_meaningful("stone wall", set()) is False
+    # OCR channel is unaffected: a multi-word generic literally read off the image
+    # is still identity-meaningful (OCR membership overrides the proper-noun test).
+    assert is_identity_meaningful("wooden table", {"wooden table"}) is True
