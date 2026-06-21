@@ -158,12 +158,13 @@ def _is_proper_noun_surface(canonical: str) -> bool:
 
 
 def is_identity_meaningful(canonical: str, ocr_terms: set[str]) -> bool:
-    """§3.5 identity gate: True for proper-noun / on-image-text / distinctive entities.
+    """§3.5 identity gate: True for proper-noun / on-image-text entities.
 
     An entity is identity-meaningful if it appears in the corpus OCR set (its
     text was literally read off the image), or if its surface form reads as a
-    proper noun / distinctive multi-word phrase. A bare generic common noun
-    (``mug``, ``sky``) is NOT identity-meaningful.
+    proper noun (a capitalized token). A generic common-noun phrase — single
+    word (``mug``, ``sky``) or multi-word (``wooden table``) — is NOT
+    identity-meaningful.
     """
     if canonical.lower() in ocr_terms:
         return True
@@ -187,7 +188,7 @@ def classify_provenance(canonical: str, ocr_terms: set[str]) -> str:
     """§7 world-knowledge bucket for an entity; mechanical, deterministic heuristic.
 
     Priority: text read off the image (``ocr_terms``) -> ``"ocr_text"``; a
-    proper-noun / distinctive multi-word surface form -> ``"proper_noun"``;
+    proper-noun surface form (a capitalized token) -> ``"proper_noun"``;
     everything else -> ``"generic"``. Returns one of
     ``{"generic", "proper_noun", "landmark", "brand", "ocr_text"}``; the
     ``landmark``/``brand`` buckets are reserved for an optional lexicon and are
