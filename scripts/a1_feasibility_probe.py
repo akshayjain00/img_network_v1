@@ -77,7 +77,9 @@ def main() -> None:
     #    (lowercased), the §3.5 channel by which OCR-derived names are identity-
     #    meaningful. NOTE: matched as canonical.lower() in ocr_terms; an OCR term
     #    whose canonical surface shifts under lemmatize/fuzzy-merge is still caught
-    #    by the capitalization channel (place/brand text is capitalized).
+    #    by the capitalization channel WHEN its canonical surface keeps an
+    #    uppercase token (place/brand text usually does). Narrow residual gap:
+    #    an all-lowercase canonical whose lemma also drifts is missed by both.
     ocr_terms: set[str] = {
         span["text"].lower() for r in record_dicts for span in r["ocr_text"]
     }
