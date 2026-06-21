@@ -131,6 +131,8 @@ extract (VLM + OCR → admissibility + watermark filter)
 - **Calibration set may be unconstructible** on a small tuning slice → the §6 infeasibility rule defers the channel rather than running uncalibrated.
 - **Clique-search multiplicity** is mitigated (symmetrization + per-bridge-rate calibration) but not eliminated; `MAX_VERIFY_CLUSTERS_PER_BRIDGE` caps m, logged.
 - **The carve-out + "perceptual-instance is not world-knowledge"** is a spec-philosophy stance (§2); if a reviewer disputes it, it is the binding decision to revisit before the rater run.
+- **`wordfreq` is English-only.** Romanized regional terms on this corpus (`dhaniya`, `alphonso`) are low-frequency → treated as distinctive — usually correct, but can admit a generic romanized common word as a false `proper_noun`/`ocr_text`. Affects only the WK-flagged/secondary channels, **not** the `visual_instance` wedge; mitigate by seeding frequent romanized common words into the curated exclusion list at freeze.
+- **Privacy:** the verifier adds **no new egress surface** — it sends pairs of *already-consented, already-sent* corpus photos within the one-time cloud batch governed by parent §7 (consent + no-train tier).
 
 ## 9. Not doing (YAGNI)
 
