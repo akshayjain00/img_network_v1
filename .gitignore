@@ -29,3 +29,10 @@ input_images/
 .checkpoints/
 .playwright-mcp/
 *.zip
+
+# Secrets — PUBLIC repo, NEVER commit
+.anthropic_key
+.gemini_key
+.openai_key
+.env
+.secrets/

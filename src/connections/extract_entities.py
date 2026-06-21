@@ -43,6 +43,18 @@ _VLM_PROMPT = (
     '{"entities": ["...", "..."]} and nothing else.'
 )
 
+# OpenAI vision backend constants (Task 8 feasibility smoke).
+_OPENAI_MODEL = "gpt-4o-mini"
+_GEMINI_MODEL = "gemini-2.5-flash"
+_OPENAI_MAX_PX = 512
+_OPENAI_PROMPT = (
+    "List the distinct, concrete visual entities in this photo — objects, "
+    "places, landmarks, brands, distinctive items — as a JSON object "
+    '{"entities": [...]} of short lowercase noun phrases. Be specific (e.g. '
+    "'red ceramic mug' not 'mug') but DO NOT hallucinate things you don't see. "
+    "Include clearly legible text as separate entries."
+)
+
 
 def parse_vlm_response(raw: dict[str, Any]) -> list[str]:
     """Pull the entity list out of a VLM response; garbage -> ``[]``, never raises.
@@ -191,6 +203,123 @@ def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
         ],
     )
     text = "".join(block.text for block in message.content if block.type == "text")
+    return json.loads(text)
+
+
+def openai_vlm(image_path: Path) -> dict[str, Any]:
+    """Real OpenAI vision backend (gpt-4o-mini) — Task 8 feasibility smoke glue.
+
+    Lazy-imports ``openai`` inside the function so this module imports cheaply and
+    carries no hard cloud dependency. Reads the key from ``.openai_key`` (stripped),
+    downscales the image to ``<= _OPENAI_MAX_PX`` on its long edge, base64-encodes
+    it as PNG, and calls chat completions with the image at ``detail: "low"`` (cost
+    control) in JSON response mode. Returns a ``{"entities": [...]}`` dict so the
+    existing :func:`parse_vlm_response` handles it.
+
+    Behind the injected-backend seam: never imported by the model-free scoring
+    path and never exercised by the unit tests; its real test is the Task 8 smoke.
+    """
+    import io
+    import json
+
+    from openai import OpenAI  # lazy: optional A1-validation dep, no hard requirement
+    from PIL import Image  # lazy: only the validation backend downscales images
+
+    key = Path(".openai_key").read_text().strip()
+
+    with Image.open(image_path) as src:
+        rgb = src.convert("RGB")
+        rgb.thumbnail((_OPENAI_MAX_PX, _OPENAI_MAX_PX))
+        buf = io.BytesIO()
+        rgb.save(buf, format="PNG")
+    image_b64 = base64.standard_b64encode(buf.getvalue()).decode("ascii")
+
+    client = OpenAI(api_key=key)
+    response = client.chat.completions.create(
+        model=_OPENAI_MODEL,
+        response_format={"type": "json_object"},
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": _OPENAI_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/png;base64,{image_b64}",
+                            "detail": "low",
+                        },
+                    },
+                ],
+            }
+        ],
+    )
+    return json.loads(response.choices[0].message.content or "{}")
+
+
+def gemini_vlm(image_path: Path) -> dict[str, Any]:
+    """Real Gemini 2.5 Flash vision backend (stdlib REST) — Task 8 feasibility fallback.
+
+    Uses ``urllib`` (stdlib) against the Generative Language API, so it adds no SDK
+    dependency and is immune to SDK API drift. Reads the key from ``.gemini_key``
+    (stripped), downscales to ``<= _OPENAI_MAX_PX``, sends the image inline in JSON
+    response mode, and returns a ``{"entities": [...]}`` dict for the existing
+    :func:`parse_vlm_response`. The key travels in the ``x-goog-api-key`` header
+    (not the URL). Behind the injected-backend seam; never on the model-free scoring
+    path; its real test is the Task 8 smoke.
+    """
+    import io
+    import json
+    import re
+    import time
+    import urllib.error
+    import urllib.request
+
+    from PIL import Image  # lazy: only the validation backend downscales images
+
+    key = Path(".gemini_key").read_text().strip()
+
+    with Image.open(image_path) as src:
+        rgb = src.convert("RGB")
+        rgb.thumbnail((_OPENAI_MAX_PX, _OPENAI_MAX_PX))
+        buf = io.BytesIO()
+        rgb.save(buf, format="PNG")
+    image_b64 = base64.standard_b64encode(buf.getvalue()).decode("ascii")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent"
+    body = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": _OPENAI_PROMPT},
+                    {"inline_data": {"mime_type": "image/png", "data": image_b64}},
+                ]
+            }
+        ],
+        "generationConfig": {"response_mime_type": "application/json"},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    payload: dict[str, Any] = {}
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:  # noqa: S310 (trusted endpoint)
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 503) and attempt < 5:
+                # honour Gemini's "Please retry in Ns" hint (free-tier RPM window)
+                detail = exc.read().decode("utf-8", "replace")
+                match = re.search(r"retry in ([0-9.]+)s", detail)
+                delay = min(float(match.group(1)) + 1.0, 45.0) if match else min(2**attempt, 30)
+                time.sleep(delay)
+                continue
+            raise
+    text = payload["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(text)
 
 
