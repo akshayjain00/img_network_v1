@@ -1,127 +1,187 @@
-# A1 Same-Instance Visual Verifier — design spec
+# A1 Same-Instance Visual Verifier — design spec (reconciled)
 
 **Date:** 2026-06-22
 **Status:** design, pending review → plan
-**Parent spec:** `docs/superpowers/specs/2026-06-20-img-network-a1-recurring-entity-bridges-design.md` (this extends §3.5's *deferred* "visual same-instance check")
-**Decision basis:** mid-build Checker (gate-unsatisfiable finding) → human decision **(b)+(c)** → brainstorm (objects-only, cloud-VLM verifier) → subagent codebase + industry research synthesis (2026-06-22).
+**Parent spec:** `docs/superpowers/specs/2026-06-20-img-network-a1-recurring-entity-bridges-design.md` (extends §3.5's *deferred* "visual same-instance check"); inherits §3.2/§3.3, §5 experiment, §8 gate, §12 verification.
+**Decision basis:** mid-build Checker (gate-unsatisfiable finding) → human decision **(b)+(c)** → brainstorm (objects-only, cloud-VLM verifier) → subagent codebase + industry research → **reconciliation** of this (human-blessed) design with an independent review track's hardening (per-bridge provenance, clique recovery, decision log, layered verification, `wordfreq`, cost caps). Hardening provenance: Appendix A.
 
 ---
 
-## 1. Purpose (in plain words, then precisely)
+## 1. Purpose (plain, then precise)
 
-**Plain:** The product's magic is noticing that the *same specific personal thing* — your red mug, your jacket — shows up across unrelated moments, and saying "these are linked." Today the engine can only count connections from *famous things it recognizes* or *text it reads off an image*. Neither proves the personal recurrence we care about. This spec adds the missing skill: **check that a recurring object is the same physical instance**, so a genuine personal connection can finally count.
+**Plain:** The product's magic is noticing the *same specific personal thing* — your red mug, your jacket — across unrelated moments, and saying "these are linked." Today the engine counts connections only from *famous things it recognizes* or *text it reads off an image*; neither proves personal recurrence. This spec adds the missing skill: **check that a recurring object is the same physical instance**, so a genuine personal connection can finally count.
 
-**Precisely:** The mid-build Checker proved the gate is **unsatisfiable for a wedge PASS as built**: `pass_eligible ⟺ identity_meaningful ⟺ provenance ∈ {proper_noun, ocr_text} ⊆ WORLD_KNOWLEDGE_BUCKETS`, so §8 crit-6 relabels any win a "VLM-capability result," never a wedge PASS. The only channel that carries a non-world-knowledge wedge win — *visually-distinctive same instances* — was deferred (§3.5, §9). This spec builds it.
+**Precise:** The Checker proved the gate is **unsatisfiable for a wedge PASS as built**: `pass_eligible ⟺ identity_meaningful ⟺ provenance ∈ {proper_noun, ocr_text} ⊆ WORLD_KNOWLEDGE_BUCKETS`, so §8 crit-6 relabels any win a "VLM-capability result." The only channel carrying a non-world-knowledge wedge win — *visually-distinctive same instances* — was deferred (§3.5, §9). This spec builds it.
 
 ## 2. Scope & non-goals
 
-**In scope:** objects only; a second-stage **verifier that promotes** a `generic` bridge to PASS-eligible iff its instances are verified the same physical object; the provenance-taxonomy change (b)+(c); a hybrid **DINOv2 pre-screen → cloud-VLM ensemble** mechanism; an OCR admissibility filter; the validation-methodology tightenings the research surfaced.
+**In scope:** objects only; a second-stage **verifier that promotes** a `generic` bridge to PASS-eligible iff its instances are verified the same physical object; the provenance change (b)+(c); a hybrid **DINOv2 pre-screen → cloud-VLM ensemble**; an OCR admissibility + distinctiveness filter; the validation-methodology tightenings.
 
-**Non-goals (YAGNI / deferred):** faces and places (deferred, per original §3.5); the *product* path (validation only — a one-time, frozen, offline batch; product cloud-vs-local is Gate-B); training/fine-tuning any model; CLIP-based instance matching (**rejected** — CUTE benchmark contra-indicates for same-instance); replacing the existing string-identity pipeline (this *adds* a stage).
+**Non-goals (deferred):** faces, places; the *product* path (validation only — a one-time, frozen, offline batch; product cloud-vs-local is Gate-B); training/fine-tuning; CLIP instance matching (**rejected** — CUTE benchmark contra-indicates); replacing the string-identity pipeline (this *adds* a stage).
 
-**Standing constraints:** torch-**free at inference** (ONNX runtime only, no torch dependency); deterministic + pre-registered; tested via canned fixtures so `make verify` stays cross-platform.
+**Standing constraints:** **torch-free at inference** (ONNX runtime only — no `torch` dependency); the `same_instance.py` core orchestrator is **model-free** (numpy-only; the ONNX/VLM backends live behind injected seams); deterministic + pre-registered; canned fixtures keep `make verify` cross-platform.
 
-## 3. Provenance taxonomy (the (b)+(c) change)
+## 3. Provenance taxonomy — the (b)+(c) change, decided **per bridge**
 
 Today `identity_meaningful ⟺ provenance ∈ {proper_noun, ocr_text} ⊆ WORLD_KNOWLEDGE_BUCKETS`. New taxonomy:
 
-| Provenance | PASS-eligible? | World-knowledge (crit-6)? | Rationale |
+| Provenance | PASS-eligible? | World-knowledge (crit-6)? | Decided by |
 |---|---|---|---|
-| `visual_instance` *(new)* | **Yes** | **No** | Perceptual same-instance match — the true wedge |
-| `ocr_text` | Yes | **No** *(carved out — (c))* | Text *read off the image* is not the VLM's world-knowledge — per §7/§8-crit-6's own enumeration (proper-nouns/landmarks/brands) |
-| `proper_noun` | Yes | **Yes** | VLM naming a known entity = world-knowledge; reported, but a win carried *solely* by it is a VLM-capability result |
-| `generic` | No (unless promoted to `visual_instance`) | n/a | False-merge risk; the verifier is its only path to eligibility |
+| `visual_instance` *(new)* | **Yes** | **No** | `verify_bridges` stamping a clique-restricted bridge (§4.5/§5) |
+| `ocr_text` | Yes | **No** *(carved out — (c))* | distinctiveness gate **AND** read off the image |
+| `proper_noun` | Yes | **Yes** | distinctiveness gate **AND** VLM-named (not in OCR set) |
+| `generic` | No (unless promoted) | n/a | fails the distinctiveness gate; verifier is its only route |
 
-- `WORLD_KNOWLEDGE_BUCKETS` becomes `{proper_noun, landmark, brand}` (remove `ocr_text`; never add `visual_instance`). [`canonicalize.py:43`]
-- `A1Verdict.world_knowledge_carried` (Task 13, unbuilt) = a PASS driven *solely* by world-knowledge buckets. With `visual_instance`/`ocr_text` carved out, a genuine wedge PASS is now structurally possible. [`a1_types.py:166`]
+- `WORLD_KNOWLEDGE_BUCKETS` = `{proper_noun, landmark, brand}` (remove `ocr_text`; never add `visual_instance`). [`canonicalize.py:43`]
+- **Provenance is keyed PER-BRIDGE, not per entity-string** (hardening — this is the critical fix vs the original draft's `set[str]`): after clique-restriction one entity can yield a *promoted* clique bridge and a *leftover* bridge; an entity-keyed classifier cannot tell them apart and would falsely promote the leftover, re-opening the false-merge the verifier exists to defeat. `verify_bridges` stamps `visual_instance` on the specific restricted bridge via a `{(entity, frozenset(cluster_ids)) → 'visual_instance'}` map that `score_all` honors; it never recomputes provenance from the bare entity for promoted bridges.
+- **Distinctiveness gate** (shared by `ocr_text`/`proper_noun`; model-free, frozen — hardening): a string is a *distinctive name* iff it has ≥1 capitalized token not in any frozen exclusion set — (i) **common words** (`wordfreq.word_frequency(token,'en') ≥ FREQ_CUTOFF`, default `1e-5`; `wordfreq` is a frozen table, torch-free, hashable by version), (ii) **demonyms/adjectives** (`Indian`,`French`), (iii) **document/UI-field labels** (`Flight`,`Date`,`Boarding Pass`). So `traditional Indian saree`→`generic`; `Little Kook`→eligible; the layered OCR filter (§6) drops structured noise *before* this. spaCy **NER is NOT used** (empirically unreliable; rejected).
+- `A1Verdict.world_knowledge_carried` (Task 13, unbuilt) = a PASS driven *solely* by world-knowledge buckets. **Binding crit-6 gate** = PASS carried by the non-WK buckets `visual_instance ∪ ocr_text` (a win *solely* `proper_noun`/`landmark`/`brand` = VLM-capability result). **Reported, non-gating diagnostic:** does it also replicate on `visual_instance` *alone* (the strongest "hidden *visual* connection" reading; a pure-visual claim also needs crit-4's ≥2 distinct `visual_instance` anchors)? [`a1_types.py:166`]
 
 ## 4. The verifier — architecture
 
 ```
-detect_bridges → [candidate gate] → [DINOv2-ONNX crop pre-screen] → [VLM ensemble] → promote → score_all
- (tags identity)  generic + floor +   reject obvious non-matches      order-swap +    generic→         (visual_instance
-                  temporal-gap        (lenient, reject-only)          self-consistency visual_instance   is eligible,
-                                                                       CoT + scene-blind                  not world-knowledge)
+detect_bridges → [candidate gate] → [DINOv2-ONNX crop pre-screen] → [VLM ensemble] → promote(clique) → score_all
+ (keeps generic;  generic + floor +    reject obvious non-matches      order-swap +    largest mutually-  (visual_instance
+  identity=False)  temporal-gap +      (lenient, reject-only, on CROPS) self-consistency same clique →      eligible, not
+                   cost caps                                            CoT + scene-blind restricted bridge   world-knowledge)
 ```
 
-### 4.1 Candidate selection + temporal guardrail
-- **Candidates:** only `generic`-provenance bridges that already clear the detection floor (recur across ≥2 clusters, ≥3 members, under the common-ceiling). Bounds cost: ~tens on the smoke.
-- **Temporal guardrail (ADOPT — research):** require the two bridged photos to be separated by a **pre-registered minimum time gap** (`captured_at` is available). This distinguishes a *"hidden connection across time"* (our wedge) from a *"same photo-session near-duplicate"* (noise). A near-duplicate burst is not a hidden connection.
+### 4.1 Candidate selection, temporal guardrail, cost caps
+- **Candidates:** only `generic` bridges that clear the detection floor (≥2 clusters, ≥3 members/cluster, under the common-ceiling). `detect_bridges` keeps these (tagged `identity_meaningful=False`) — verified against the code.
+- **Cost cap (hardening):** at most `MAX_VERIFY_CANDIDATES` bridges by descending `surprise`, then `df`, then **lexicographic `entity`** (final tiebreak preserves byte-determinism); truncation **logged** (no silent caps). And `MAX_VERIFY_CLUSTERS_PER_BRIDGE`: if a bridge spans more clusters, verify the top-M deterministically (descending member count, then `cluster_id`) and test **all** `C(M,2)` pairs — capping *clusters* (not pairs) keeps the clique's edge graph **complete** and well-defined.
+- **Temporal guardrail (research):** require the two bridged photos to be separated by a **pre-registered minimum `captured_at` gap** — distinguishes a *hidden connection across time* (the wedge) from a *same-session near-duplicate burst* (noise).
 
-### 4.2 Object localization (needed for the pre-screen)
-DINOv2 must compare **crops of the object**, not whole images — whole-image cosine is background-dominated and would wrongly reject cross-scene recurrences (the exact signal we seek).
-- **v1 (recommended):** **VLM grounding at verify-time**, scoped to candidate-bridge images only (~tens): a lightweight grounding call returns the named entity's bounding box per representative image; crop deterministically. Reuses the funded VLM, adds no detector model, and the DINOv2 *similarity* signal stays independent of the VLM *judgment* even though the box is VLM-sourced.
-- **Alternative (noted, not v1):** an ONNX open-vocabulary detector (YOLO-World / GroundingDINO ONNX) for fully VLM-independent crops — more accurate/independent but a second new model. *Open item for review (§13).*
+### 4.2 Object localization (for the pre-screen)
+DINOv2 must compare **crops of the object**, not whole images (whole-image cosine is background-dominated → would wrongly reject cross-scene recurrences).
+- **v1 (recommended):** **VLM grounding at verify-time**, scoped to candidate-bridge images only (~tens): a lightweight grounding call returns the named entity's bbox per representative image; crop deterministically. Reuses the funded VLM, no detector model; the DINOv2 *similarity* signal stays independent of the VLM *judgment* even though the box is VLM-sourced.
+- **Alternative (not v1):** an ONNX open-vocab detector (YOLO-World / GroundingDINO ONNX) for fully VLM-independent crops. *Open item §13.*
 
 ### 4.3 DINOv2-ONNX crop pre-screen (reject-only, lenient, precision-safe)
-- Embed each crop with **DINOv2** via `onnxruntime` (torch-free at inference; ONNX weights from HuggingFace). Cosine-compare crops across the cluster-pair.
-- **Reject-only + lenient:** the pre-screen may only **drop** a candidate when cross-crop cosine is *clearly low* (below a pre-registered lenient floor). It never promotes. A false reject costs recall (acceptable — precision-first); it can never fabricate a match. The VLM ensemble holds the precision guarantee.
-- **Rejected alternatives (research):** CLIP cosine (CUTE contra-indicates for instance); deep metric learning / fine-tuning (needs in-domain training + torch). SuperGlue/LoFTR/SIFT noted as *consider-later* (low-texture failure modes; ONNX paths exist) — not v1.
+- Embed each crop with **DINOv2** via `onnxruntime` (torch-free at inference; ONNX weights from HuggingFace) — **behind the injected `prescreen_fn` seam**, lazy, never in `make verify`. Cosine-compare crops across the cluster-pair.
+- **Reject-only + lenient:** may only **drop** a candidate when cross-crop cosine is *clearly low* (below a pre-registered lenient floor); it never promotes. A false reject costs recall (acceptable — precision-first); it can never fabricate a match. The VLM ensemble holds the precision guarantee.
+- **Rejected (research):** CLIP cosine (CUTE contra-indicates); deep metric learning/fine-tuning (in-domain training + torch). SuperGlue/LoFTR/SIFT = *consider-later* (low-texture failure; ONNX paths exist), not v1.
 
 ### 4.4 VLM ensemble (the precision gate)
-For each surviving cluster-pair, judge `m−1` representative pairs (reference = entity's most-frequent cluster). Each pair judged by an **ensemble**, all research-backed:
-- **Order-swap (1a):** judge A→B *and* B→A; disagreement ⇒ not-same (neutralizes documented ~30% position bias).
-- **Self-consistency (1b):** N=3–5 independent samples; **unanimity** required (implements precision-first).
-- **CoT + mandatory distinguishing-feature enumeration (1c):** structured JSON forces instance-level reasoning (wear, markings) over category conflation; reasoning is auditable.
-- **Scene-blind instruction (1d):** "judge ONLY the named object; ignore background/scene/people" (kills the "same living room ⇒ same mug" leniency/scene-confound bias).
-- **Rubric-anchored confidence (1e):** an anchored level scale, not a free-form 0–1 (verbalized VLM confidence is miscalibrated).
-- **Images-first, labeled "Image 1/2", instruction after (1f):** Anthropic-documented.
-- **Frozen** prompt + model + decode params → enters the §12.4 pre-registration hash.
+For each surviving cluster-pair, an **ensemble** judges representative pairs:
+- **Order-swap (1a):** judge A→B *and* B→A; disagreement ⇒ not-same (neutralizes ~30% position bias).
+- **Self-consistency (1b):** N=3–5 independent samples; **unanimity** required (precision-first).
+- **CoT + mandatory distinguishing-feature enumeration (1c):** structured JSON forces instance-level reasoning (wear, markings) over category conflation; auditable.
+- **Scene-blind (1d):** "judge ONLY the named object; ignore background/scene/people" (kills the "same living room ⇒ same mug" confound).
+- **Rubric-anchored confidence (1e):** an anchored level scale, not free-form 0–1 (verbalized confidence is miscalibrated — treated as a *calibratable* signal, not trusted at face value; if uninformative, fall back to the binary unanimous vote).
+- **Images-first, labeled "Image 1/2", instruction after (1f).**
+- **Frozen** prompt + model + decode → §12.4 hash. Backend must **retry transient errors** (rate-limit/5xx, like `gemini_vlm`); a persistently failing pair → **no edge, logged** (never cached as a verdict), so the frozen batch stays sound and a systematic outage surfaces as zero-promotion, not corrupt edges.
 
-### 4.5 Promotion rule (precision-first)
-A bridge becomes `visual_instance` (PASS-eligible) **iff** the DINOv2 pre-screen did not reject it **and** every cluster-pair's ensemble returns **unanimous SAME at ≥ τ rubric-confidence** (τ frozen, tuned on the tuning slice). A false same-instance promotion fabricates a fake connection and breaks the false-merge defense — hence unanimity. Promoted bridges carry their evidence (boxes, DINOv2 cosines, per-sample verdicts + reasons) for the §5.6.5 hallucination/manual audit.
+### 4.5 Promotion rule — precision-first, with clique recovery (hardening)
+Build a graph over the cluster-representatives; an **edge exists iff** the DINOv2 pre-screen did not reject the pair **and** the ensemble returns **unanimous SAME at ≥ τ** in **both** orders (τ frozen, tuned on the tuning slice). **Promote the largest clique of mutually-same-instance clusters with ≥2 members** (the original "all cluster-pairs unanimous" rule is the special case where the clique = all clusters; clique recovery additionally rescues a valid 2-cluster wedge hidden inside an m≥3 bridge where some clusters differ). Ties broken by a **frozen total order**: (1) max recomputed `context_distance`; (2) lex-smallest sorted `cluster_ids`; (3) smallest sorted `image_ids`. No clique ≥2 → not promoted.
+- **Promotion = a new restricted bridge (the only write-path).** `Bridge`/`ScoredBridge` are frozen; promotion **rebuilds** a new instance restricted to the clique: `cluster_ids` = clique clusters; `image_ids` = the entity's images **within** those clusters (the verified evidence set); `df` = count of those images (**noise-cluster images excluded**, consistent with detection); `provenance="visual_instance"`, `identity_meaningful=True`, `pass_eligible=True` (mirror the field-by-field rebuild at `surprise.py:137-148`). It **replaces** the full-footprint generic candidate. **Leftover (non-clique) clusters are dropped in v1** (keeps eligible/reported sets disjoint, no double-counting; the dropped generic recurrence was never eligible). When the clique is the full footprint (always for m=2 success — the common case) there is no leftover.
+- **Promotion ⇒ identity, not surprise:** a promoted bridge must still clear the §3.2/§3.3 surprise eligibility. Verification defeats false-merge; surprise defeats boringness.
+- **Multiplicity (hardening):** the largest-clique search over `C(M,2)` edges amplifies the per-*bridge* false-promotion rate; calibration (§8) measures and bounds the **per-bridge** false-promotion rate as a function of clique size (clique-size-aware `τ` if needed) — not just the per-pair rate.
+- **Zero-promotion is a normal, logged outcome:** `verify_bridges` always returns `(promoted restricted bridges, per-bridge stamp, evidence)`, possibly empty, never raises; a zero-promotion run routes to the §6.1 INFEASIBLE-as-scoped / non-gating path with a logged reason (distinct from a crash).
+- Promoted bridges carry their evidence (boxes, DINOv2 cosines, per-sample verdicts + features) for the §5.6.5 hallucination/manual audit.
 
 ## 5. Integration & interfaces (exact shapes — from codebase exploration)
 
-All mirror the existing `extract_entities.py` injected-seam / pure-parser / canned-fixture conventions.
-- `VerifyFn = Callable[[Path, Path, str], dict[str, Any]]` (sibling of `VlmFn`/`OcrFn`, `extract_entities.py:32`).
-- **Pure** `parse_verify_response(raw) -> dict` — pulls `{same_instance: bool, confidence: float, features: [...]}`; any malformed shape → `{same_instance: False, confidence: 0.0}` (precision-first default; guard `bool`-vs-`float` like `parse_ocr_response:99`). Never raises.
-- **Pure** `decide_same_instance(pairwise_raws, *, tau) -> bool` — the unanimity rule over the ensemble's raw replies.
-- **Deterministic** orchestrator `verify_bridges(bridges, data_dir, input_dir, metadata, *, verify_fn, locate_fn, prescreen_fn, tau, min_time_gap, seed) -> set[str]` — resolves representatives (centroid-nearest, tie by `image_id`), localizes, pre-screens, calls the ensemble, returns promoted entity set + evidence. Iterates in sorted order.
-- Promotion rewrites the **frozen** `ScoredBridge` → new instance with `provenance="visual_instance"`, `pass_eligible=True` (mirror the field-by-field rebuild at `surprise.py:137-148`).
-- Lazy backend `claude_haiku_verify(image_a, image_b, entity) -> dict` — two base64 image blocks + frozen pairwise prompt; docstring "VALIDATION ONLY; not exercised by tests"; lazy-imports `anthropic`.
-- `tests/test_a1_verify.py` — parser tests (inline good/garbage), decision-fn tests (unanimous-high promotes; any-low/False/disagree does not), orchestrator test with a canned `verify_fn`/`locate_fn`/`prescreen_fn`; fixtures under `tests/fixtures/a1/`.
+Mirror the existing `extract_entities.py` injected-seam / pure-parser / canned-fixture conventions.
+- `VerifyFn = Callable[[Path, Path, str], dict[str, Any]]`, `LocateFn`, `PrescreenFn` — siblings of `VlmFn`/`OcrFn` (`extract_entities.py:32`).
+- **Pure** `parse_verify_response(raw) -> dict` — `{same_instance, confidence, features}`; malformed → `{same_instance: False, confidence: 0.0}` (precision-first; guard `bool`-vs-`float` like `parse_ocr_response:99`); never raises.
+- **Pure** `decide_clique(pairwise_raws, *, tau) -> frozenset[int]` — the symmetric-edge graph → largest clique with the frozen tiebreak (replaces the original entity-set `decide_same_instance`).
+- **Deterministic** orchestrator `verify_bridges(generic_bridges, e2i, image_to_cluster, centroids, embeddings, metadata, image_paths, *, verify_fn, locate_fn, prescreen_fn, tau, max_candidates, max_clusters_per_bridge, min_time_gap, seed) -> (promoted_bridges: list[Bridge], visual_instance_stamp: dict, evidence: list)`. **Representative selection (deterministic):** the entity-containing image minimizing cosine distance to the L2-normalized cluster centroid (same `embeddings.npy`), distances **rounded to 6 dp** before a lexicographic `image_id` tiebreak. Iterates in sorted order. Returns a **per-bridge stamp**, never a bare `set[str]`.
+- `score_all` gains `visual_instance_stamp` and **honors it** before `classify_provenance`; surprise/`df`/`context_distance` recompute automatically from the restricted bridge (so `verify_bridges` restricts the footprint only; `score_all` stays the single owner of the §3.2 formula). `world_knowledge_carried` computed over PASS-driving provenance.
+- **`FrozenConfig`** new fields (single authoritative list): `verify_model`, `verify_prompt_hash`, `ensemble_n`, `tau_same_instance`, `dinov2_model_id`, `dinov2_lenient_floor`, `min_time_gap`, `max_verify_candidates`, `max_verify_clusters_per_bridge`, `representative_selection_seed`, `min_spread_floor`, `ocr_admissibility` params, `watermark_denylist`, `distinctiveness_freq_cutoff`, `distinctiveness_demonym_list`, `distinctiveness_field_list`, `wordfreq_version`. New provenance literal `visual_instance`. Each appended to the hand-written `to_dict()` in declaration order; key-set pin test updated.
+- Lazy backends: `claude_haiku_verify(image_a, image_b, entity) -> dict` (two base64 blocks, frozen pairwise prompt, downscaled ≤512px; "VALIDATION ONLY; not exercised by tests"; lazy `anthropic`); `dinov2_onnx_prescreen(crop_a, crop_b) -> float` (lazy `onnxruntime`); the localization backend.
+- `tests/test_a1_verify.py` — parser totality, `decide_clique` (unanimous-high promotes; disagree/any-low/asymmetric does not; largest-clique tiebreak; leftover not promoted), orchestrator with canned `verify_fn`/`locate_fn`/`prescreen_fn`; fixtures under `tests/fixtures/a1/`.
 
-## 6. OCR admissibility filter (closes Checker findings #2/#4; torch-free)
+## 6. OCR admissibility + distinctiveness filter (closes Checker #2/#4; torch-free)
 
-A layered filter at the `OcrSpan → identity-set` boundary, deps already present (`re`, `Pillow`, `rapidfuzz`):
+A layered filter at the `OcrSpan → identity-set` boundary (deps present: `re`, `Pillow`, `rapidfuzz`, `wordfreq`):
 1. **Structured-noise regex blocklist** — dates/times, pure-numeric/IDs, currency, order/transaction numbers.
-2. **Min-token-length + min-alpha-ratio** — drops single chars/punctuation/symbol-heavy strings (`:`, `+`, `1`, `Q`).
+2. **Min-token-length + min-alpha-ratio** — drops single chars/punctuation/symbol-heavy (`:`,`+`,`1`,`Q`).
 3. **EXIF screenshot detection** (`PIL.getexif` Software/Make absent or screenshot signature) → drop screenshot/UI OCR.
-4. **Bbox UI-zone rejection** — status-bar/notification/navigation zones (bbox already in `OcrSpan`, `a1_types.py:17`).
-5. **Device-watermark blocklist** — phone-model burn-in strings (e.g. the `Galaxy S23` confound).
+4. **Bbox UI-zone rejection** — status-bar/notification/navigation zones (`OcrSpan.bbox`, `a1_types.py:17`).
+5. **Device-watermark blocklist** — phone-model burn-in (e.g. the `Galaxy S23` confound).
+6. **Distinctiveness gate (hardening)** — surviving OCR text is `ocr_text`-provenance only if it passes §3's distinctiveness gate (capitalized ∧ not common-word/demonym/field via `wordfreq`+curated lists). This closes the residual `Flight`/`Date`/`Boarding Pass` leak that the structural layers (1–5) don't catch.
 
-**Rejected:** spaCy `EntityRuler` for this (NER false-positives on decontextualized OCR fragments — consistent with the earlier NER rejection).
+**Rejected:** spaCy `EntityRuler` (NER false-positives on decontextualized OCR fragments).
 
-## 7. Correctness prerequisites (other Checker fixes — must land before the binding run)
-- **§3.3 metric bug (confirmed):** make `a1_match.inter_centroid_distances` **cosine** to match `surprise.context_distance`; add a same-metric property test.
-- **Freeze-hash:** pin VLM **extraction + verification** model/prompt/decode **and** the DINOv2 model id + pre-screen/τ thresholds + temporal gap + OCR filter rules into the §12.4 pre-registration hash.
-- **Capitalization precision:** exclude capitalized demonyms/adjectives (`Indian`) so `traditional Indian saree` stays `generic` (and must earn eligibility via the verifier).
-- **§3.8 min-spread floor:** pre-register the number on the corrected cosine scale.
+## 7. Correctness prerequisites (other Checker fixes — land before the binding run)
+- **§3.3 metric bug (confirmed):** make `a1_match.inter_centroid_distances` **cosine** to match `surprise.context_distance`; same-metric Hypothesis property test.
+- **Freeze-hash is a NEW deliverable** (hardening — it does not exist yet; `io.py` only stamps `schema_version`): build `freeze_hash()` = SHA-256 over an ordered artifact set — `FrozenConfig.to_dict()`; VLM extract+verify model-version-string (not alias)+prompt+decode+N+order-swap; DINOv2 model id + crop method + lenient floor; τ; temporal gap; OCR filter rules + `wordfreq` version + curated lists; canonical-merge rule. Stability tripwire test.
+- **Capitalization precision:** exclude capitalized demonyms/adjectives so `traditional Indian saree` stays `generic` (the §3 distinctiveness gate).
+- **§3.8 min-spread floor:** after the §3.3 fix, **re-run the §3.8 probe on the cosine distribution** and pre-register the floor from *that* (not by converting the euclidean `0.15`); prior spread/percentile numbers are euclidean-scale and void.
 
-## 8. Validation methodology adoptions (research — mostly confirms Rev-3 plan; new tightenings bolded)
-2AFC is canonical (eliminates response-criterion bias) ✓. Power floor 80%, exact binomial ✓. New:
-- **≥1 *naive non-owner* rater** — the owner recognizes their own objects from memory, not visual evidence (recall bias). Critical for validity.
-- **Inter-rater reliability gate Krippendorff-α / Fleiss-κ ≥ 0.6** — below = genuine ambiguity → do not promote (`krippendorff`, `statsmodels`, `sklearn`).
-- **Gold + attention-check items** embedded in the rating deck.
-- **Dawid–Skene** as a calibration cross-check on majority vote (`crowd-kit`); treat rating *sessions*, not the person, as the unit where relevant.
-- **Rater-side left/right position counterbalancing** in the 2AFC instrument.
-- **OSF pre-registration** before any rating (stretch; complements the internal freeze) — garden-of-forking-paths defense.
-- Thresholds (τ, DINOv2 floor, temporal gap) tuned on the **tuning slice, disjoint from the rater corpus** (Task 19).
+## 8. Validation methodology (research — confirms Rev-3 plan; new tightenings bold)
+2AFC canonical (eliminates response-criterion bias) ✓; power floor 80%, exact binomial ✓. New:
+- **≥1 *naive non-owner* rater** — the owner recognizes their own objects from memory, not visual evidence (recall bias).
+- **Inter-rater reliability gate Krippendorff-α / Fleiss-κ ≥ 0.6** — below = genuine ambiguity → do not promote.
+- **Gold + attention-check items** in the deck; **rater-side left/right position counterbalancing**; **Dawid–Skene** calibration cross-check on majority vote (treat rating *sessions* as the unit where relevant); **OSF pre-registration** before any rating (complements the internal freeze).
+- **Verifier calibration — operationally defined (hardening):** the owner hand-labels a gold set of object pairs on the tuning slice, **≥150 pairs balanced to 30–40% SAME**; report accuracy + per-class P/R/F1 + **Cohen's κ ≥ 0.6**; set `τ` precision-first by sweeping for a target **per-bridge** false-promotion rate. **Infeasibility rule:** if the tuning slice can't furnish the minimum balanced pairs → channel **deferred** (logged), not run uncalibrated. This is a **NEW owner-labeled HUMAN/OPS gating dependency** (lead time) — separate from the §5.5 rater-discrimination gold and from rater recruitment.
+- **Card / blinding parity (hardening):** a promoted `visual_instance` bridge renders via the inherited frozen card schema (parent §5.1a), **format-identical and leak-free** vs other arms; its evidence is the restricted `image_ids`; `reason`/`features`/provenance live only in the never-displayed key. The parent **§12.7 leak/parity tests apply unchanged and must include a `visual_instance` card**.
+- **Percentile value-leak re-audit (hardening):** promoted bridges use the same frozen rank-`P` realized on the rater corpus as all bridges; the documented §12.4 value-leak exception is **explicitly extended** to cover the new channel (rather than forbidding m=2 cliques, which would gut recall).
+- Thresholds (τ, DINOv2 floor, temporal gap, N) tuned on the **tuning slice, disjoint from the rater corpus** (Task 19).
 
 ## 9. Pre-registration & freezing
-Everything that determines eligibility enters the §12.4 hash: VLM extract+verify {model, prompt, decode, N, order-swap}, DINOv2 {model id, crop method, lenient floor}, τ, temporal gap, OCR filter rules, the §3.8 floor. Verifier results cached + frozen like the rest of the manifest.
+Everything determining eligibility enters the §12.4 hash (§7): VLM extract+verify {model, prompt, decode, N, order-swap}, DINOv2 {model id, crop method, lenient floor}, τ, temporal gap, OCR-filter+distinctiveness rules, the §3.8 floor. **Reproducibility = the frozen output cache, not `temp=0`** (which isn't deterministic on GPU): produce calibration (tuning-slice) **and** rater-corpus verify outputs in a **single frozen batch under one recorded model-snapshot id**, pinned in the hash; never live-re-query during a pre-registered run.
 
 ## 10. Cost & determinism
-Ensemble cost ≈ candidates(tens) × cluster-pairs(~2) × order-swap(2) × N(3) ≈ hundreds of calls on the smoke → low thousands on the real corpus = a few dollars, one-time. DINOv2 pre-screen cuts the easy negatives. All representative selection, ordering, and iteration are seeded/sorted → reproducible.
+Honest cost ≈ `Σ_bridges C(min(m, MAX_VERIFY_CLUSTERS_PER_BRIDGE), 2) × order-swap(2) × N(3)` VLM calls, minus DINOv2-pre-screened easy negatives; tens of candidates on the smoke → low-thousands on the real corpus = a few dollars, one-time. Each VLM image downscaled ≤512px. All representative selection, ordering, iteration, and the clique tiebreak are seeded/sorted/frozen → byte-reproducible (the cache is the reproducibility mechanism for the stochastic VLM).
 
-## 11. Testing
-Canned fixtures drive `verify_fn`/`locate_fn`/`prescreen_fn`; no network/weights in `make verify`. The DINOv2 ONNX path is exercised only behind an optional/gated test (model download), never in the core gate — `make verify` stays cross-platform. Real backends are VALIDATION-ONLY and unit-untested (as with the VLM/OCR backends).
+## 11. Verification (core deliverable — layered; each layer gates the next)
+`make verify` stays offline/model-free; the live-VLM eval and the ONNX path are out-of-band. New module/tests added to the GATED list, the explicit pytest list, and `[tool.mypy].files`.
+
+- **Layer 0 — Static (in `make verify`).** ruff (`E,F,I`+`B`,`SIM`); `ruff format --check`; mypy strict on new modules; **`import-linter` contract** forbidding `torch`/`transformers`/`onnxruntime`/`sklearn` in the core `same_instance`,`bridge`,`surprise`,`a1_match`,`canonicalize`,`a1_types` (the ONNX/VLM backends are isolated behind seams) — a static layering guard complementing the runtime subprocess guard. `bandit -ll` on key-reading backends (CI, not `make verify`).
+- **Layer 1 — Unit: types + parsers (in `make verify`).** `test_a1_verify_imports.py` subprocess guard (`torch`/`onnxruntime`/`sklearn` not in `sys.modules`; numpy allowed). `parse_verify_response` totality (garbage → `same_instance=False`, never raises).
+- **Layer 2 — Contract / Golden (in `make verify`).** `FrozenConfig` key-set pin; `A1_SCHEMA_VERSION` bump assertion; **`freeze_hash()` stability tripwire**; **syrupy** snapshot of one injected-fixture promoted `ScoredBridge`; the locked `to_dict()` contract.
+- **Layer 3 — Unit: clique + promotion (in `make verify`).** Canned `verify_fn`/`locate_fn`/`prescreen_fn` variants (`_always_same`, `_always_different`, non-transitive, order-flipping). Assert: symmetric edge (order-flip → no edge); largest clique + frozen tiebreak (two equal cliques → deterministic pick); clique<2 → no promotion; restricted bridge has clique-only `cluster_ids`/`image_ids`, df excludes noise; **leftover bridge of the same entity NOT promoted** (the regression); promotion sets identity but eligibility still needs the surprise floor; pre-screen reject → no promotion.
+- **Layer 4 — Property (Hypothesis, in `make verify`).** Cosine symmetry/self-zero/bounded `[0,2]` (pins §7 metric fix); clique maximality; restricted-footprint accesses only clique centroid keys; distinctiveness gate (multi-word generic/demonym/field/common → `generic`; genuine name → eligible); OCR admissibility (numeric/date/ID/punct/single-char/watermark → dropped).
+- **Layer 5 — CLI / integration (in `make verify`).** `subprocess.run` the probe/CLI on a tiny canned-fixture corpus with injected backends; assert provenance breakdown + `n_visual_instance_promotions` present/in-range + `A1_SCHEMA_VERSION` stamped. CLI-before-API: the pipeline is exercised end-to-end through the script before any product surface.
+- **Out-of-band (gated `LIVE_VLM_EVAL=1`, never CI).** **DeepEval `GEval`** accuracy eval of the ensemble vs the ≥150-pair calibration gold (real backend) → confusion matrix + κ → sets `τ`. The **DINOv2 ONNX path** behind a separate gated test (model download). After first green, record **vcrpy/pytest-recording** cassettes for deterministic replay; optional **promptfoo** for prompt A/B.
+- **Instrument E2E — SEPARATE SCOPE (recommended; not this channel).** This channel is backend/model-free with no frontend. For the future `viz/a1_2afc.html` 2AFC instrument (Task 11/12; parent §12.7 chose "no Playwright") we recommend a Playwright MCP E2E behind a separate `make verify-instrument` (path-filtered to `viz/`): forced-choice; single-selection; **no blinding leak** (`page.content()` ∌ `gold_trial`/`engine`/`naive`/`pass_eligible`/`visual_instance`); reload persistence; **zero console errors/warnings**; gold/manipulation label not visible. Does not gate the scoring pipeline.
+- **Manual gate (parent §12.10).** Full `make verify` + live eval + calibration; CLI-payload-vs-spec; instrument E2E (when built); manual review of the §5.6.5 hallucination audit on PASS-driving `visual_instance` bridges (boxes + `features` inspected). N/A items listed with reasons.
+
+**Tools to adopt:** `import-linter` (layering), `syrupy` (golden), `bandit` (key-scan), Hypothesis (extend), DeepEval (judge eval), `vcrpy`/`pytest-recording` (replay), `wordfreq` (distinctiveness), `onnxruntime` (DINOv2 inference, behind seam).
 
 ## 12. Explicitly NOT doing (YAGNI)
-Faces/places; product cloud-vs-local; any training/fine-tuning; CLIP instance matching; SIFT/ORB/LoFTR/SuperGlue (consider-later only); replacing string identity; a learning loop (deferred to Gate-B+ per the parent plan).
+Faces/places; product cloud-vs-local; training/fine-tuning; CLIP instance matching; SIFT/ORB/LoFTR/SuperGlue (consider-later); replacing string identity; subset recovery beyond the largest clique; multi-representative-per-cluster voting; geometric pre-filters needing torch; NER for distinctiveness; a learning loop (Gate-B+).
 
 ## 13. Open items for review
-1. **Localization method (§4.2):** v1 recommends VLM grounding at verify-time (candidate images only). Alternative: an ONNX open-vocab detector for full VLM-independence (heavier). **Your call.**
-2. **DINOv2 lenient floor + τ + temporal gap + N** are tuning parameters — pre-registered values to be set on the tuning slice; placeholders until then.
-3. Whether OSF pre-registration (§8) is in-scope now or a HUMAN/OPS item.
+1. **Localization (§4.2):** v1 = VLM grounding at verify-time vs an ONNX open-vocab detector (full VLM-independence, heavier). **Your call.**
+2. **Tuning params** (τ, DINOv2 lenient floor, temporal gap, N, distinctiveness `FREQ_CUTOFF`, cost caps) — pre-registered on the tuning slice; placeholders until then.
+3. Whether **OSF pre-registration** (§8) is in-scope now or a HUMAN/OPS item.
+
+## 14. Decision log (key choices)
+
+| # | Decision | Options considered | Choice | Rationale |
+|---|---|---|---|---|
+| 1 | Channel scope | objects-only / +faces / +places | **objects-only** | Matches §3.5's example; defers face privacy+models; places ≈ subsumed by clustering. |
+| 2 | Verify mechanism | crop-embeddings only / classical features / cloud-VLM / **hybrid** | **DINOv2-ONNX pre-screen → VLM ensemble** | VLM ensemble = perceptual non-WK precision gate; DINOv2 cheap reject-only pre-screen; similarity≠identity kills embedding-only. |
+| 3 | DINOv2 in v1 | exclude (pure VLM) / include (ONNX) | **include (human call)** | Cuts easy negatives cheaply; torch-free at inference via ONNX; reject-only so it can't fabricate matches. |
+| 4 | VLM judging | single call / **ensemble** | **order-swap + self-consistency N + CoT + scene-blind + rubric-confidence** | Neutralizes ~30% position bias, scene-confound, miscalibrated confidence; unanimity = precision-first. |
+| 5 | Integration | replace string-identity / 2nd-stage promote-generic | **promote generic** | Preserves built+verified pipeline; literally the deferred §3.5 check. |
+| 6 | Provenance keying | per-entity `set[str]` / **per-bridge stamp** | **per-bridge** | Entity-keyed falsely promotes the leftover bridge after partial match → re-opens false-merge (E2E-critical hardening). |
+| 7 | Subset rule | whole-bridge all-or-nothing / **largest clique** | **largest clique + frozen tiebreak** | Recovers a valid 2-cluster wedge inside an m≥3 partial match (recall); whole-bridge is the clique=all special case. |
+| 8 | `ocr_text` world-knowledge | keep in WKB / **carve out** | **carve out (argued, binding)** | On-scene text = scene evidence, not VLM world-knowledge recall; §7/crit-6 enumerate WK as proper-noun/landmark/brand. |
+| 9 | Distinctiveness | NER / curated-only / **`wordfreq`+curated** | **`wordfreq`+curated demonym/field** | NER unreliable (rejected); `wordfreq` is a frozen, model-free, hashable table; curated lists catch demonyms/fields. |
+| 10 | Crit-6 gate | `visual_instance`-alone / **non-WK buckets** | **binding = `visual_instance ∪ ocr_text`; visual-alone = diagnostic** | `ocr_text` is non-WK (choice 8), so visual-alone would contradict it; visual-only reported as a robustness diagnostic. |
+| 11 | Temporal | none / **min `captured_at` gap** | **min gap (pre-registered)** | Separates hidden-connection-across-time from same-session near-dup burst. |
+| 12 | Localization | whole-image / **crop via VLM grounding** / ONNX detector | **VLM grounding v1** (detector noted) | DINOv2 needs crops; whole-image cosine rejects cross-scene recurrences; grounding adds no detector model. |
+| 13 | Reproducibility | `temp=0` / **frozen cache** | **frozen cache, single batch, pinned snapshot id** | `temp=0` not deterministic on GPU; cache is the only real reproducibility. |
+| 14 | m=2 percentile leak | forbid m=2 / **extend §12.4 exception** | **extend exception** | Forbidding m=2 guts recall; promoted bridges use the same frozen rank-`P` as all bridges. |
+| 15 | Calibration | ad-hoc / **≥150 balanced + κ≥0.6 + infeasibility-defer** | **the latter** | Judge is a measurement instrument; balanced set + κ guard agreeableness bias; defer if unconstructible. |
+| 16 | Multiplicity | per-pair τ / **per-bridge rate** | **per-bridge false-promotion rate (clique-size-aware τ)** | Clique search over `C(M,2)` edges amplifies per-bridge FP. |
+| 17 | Per-bridge cap | cap pairs / **cap clusters** | **cap clusters, all pairs among them** | Capping pairs → incomplete edge graph → ill-defined clique; capping clusters → complete subgraph. |
+| 18 | Leftover clusters | re-form generic bridge / **drop in v1** | **drop in v1** | Keeps eligible/reported sets disjoint, no double-counting; leftover was never eligible. |
+| 19 | Freeze-hash | add fields to existing hash / **build it** | **build it (new deliverable)** | The §12.4 hash doesn't exist yet (`io.py` only stamps `schema_version`). |
+| 20 | OCR distinctiveness | structural filter only / **+ wordfreq gate** | **add the distinctiveness gate** | Structural layers don't catch capitalized common words (`Flight`/`Date`). |
+| 21 | Frontend E2E | none / this channel / **future instrument only** | **instrument-scope only (recommended)** | This channel has no frontend; upgrades parent §12.7 "no Playwright". |
+
+## 15. Open risks (residual)
+- **One-representative-per-cluster** can miss intra-cluster instance variation; v1 judges the centroid-nearest crop.
+- **Small/occluded objects** → low calibration κ → channel deferred (the §8 infeasibility rule); the strongest argument for the ONNX-detector localization if v1 calibrates poorly.
+- **VLM grounding boxes** may be wrong → bad DINOv2 crops → false rejects (recall, not precision — pre-screen is reject-only).
+- **Single-word brands that are also common words** (`Porter`) dropped by the frequency cutoff; accepted (wedge rides on `visual_instance`; `proper_noun` is WK-flagged).
+- **`wordfreq` is English-only:** romanized regional terms (`alphonso`,`dhaniya`) → distinctive (usually correct; rare false positives on secondary channels only) — mitigate via the curated list at freeze.
+- **Leftover-cluster drop** loses a generic recurrence over ≥2 non-clique clusters from reporting; accepted in v1.
+- **Privacy:** the verifier adds no new egress — pairs of already-consented corpus photos within the §7 one-time batch.
+
+## Appendix A — Hardening provenance (independent review track)
+Folded from the `2026-06-21` review track (4 review loops + a 21-finding adversarial E2E pass): per-bridge provenance write-path (fixes the `set[str]` collision); clique/subset recovery + deterministic tiebreak; cluster (not pair) cap; leftover-cluster disposition; candidate-cap entity tiebreak; deterministic representative selection (cosine-to-centroid, rounded); reproducibility = frozen cache; freeze-hash as a new build; min_spread cosine re-registration; calibration operationalized (≥150/κ≥0.6/infeasibility-defer); crit-6 binding-gate-vs-diagnostic; card/blinding parity; percentile value-leak re-audit; zero-promotion logged; `wordfreq` distinctiveness gate; the layered verification §11 (import-linter, syrupy, DeepEval, vcrpy, Playwright instrument); honest cost model; the decision log. Industry research (DINOv2/CLIP same-instance limits, VLM-judge position-swap/self-consistency, Cohen's κ calibration, Dawid-Skene, OSF) is cited inline.
