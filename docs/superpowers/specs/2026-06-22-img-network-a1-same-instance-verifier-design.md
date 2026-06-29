@@ -143,10 +143,10 @@ Honest cost ≈ ensemble `Σ_bridges C(min(m, MAX_VERIFY_CLUSTERS_PER_BRIDGE), 2
 ## 12. Explicitly NOT doing (YAGNI)
 Faces/places; product cloud-vs-local; training/fine-tuning; CLIP instance matching; SIFT/ORB/LoFTR/SuperGlue (consider-later); replacing string identity; subset recovery beyond the largest clique; multi-representative-per-cluster voting; geometric pre-filters needing torch; NER for distinctiveness; a learning loop (Gate-B+).
 
-## 13. Open items for review
-1. **Localization (§4.2):** v1 = VLM grounding at verify-time vs an ONNX open-vocab detector (full VLM-independence, heavier). **Your call.**
-2. **Tuning params** (τ, DINOv2 lenient floor, temporal gap, N, distinctiveness `FREQ_CUTOFF`, cost caps) — pre-registered on the tuning slice; placeholders until then.
-3. Whether **OSF pre-registration** (§8) is in-scope now or a HUMAN/OPS item.
+## 13. Resolved decisions (was: open items — all decided 2026-06-22)
+1. **Localization (§4.2): DECIDED — ship VLM-grounding v1.** The ONNX open-vocab detector is the documented fallback, to be adopted only if the §15 localization↔judgment correlation proves material in calibration. v1 reuses the funded VLM, adds no detector model.
+2. **Tuning values: DECIDED — deferred to the tuning slice** (gated on the real ≥500–1000 corpus + the Task-19 partition), using the sourcing methods already specified: `τ` from the calibration gold-pair sweep at a target precision (§8); `min_time_gap` from the corpus `captured_at` distribution (§4.1); the DINOv2 lenient floor from known same/different crop-cosines on the calibration set (§4.3); `ensemble_n`∈[3,5], `FREQ_CUTOFF`, and cost caps from the tuning slice. They stay placeholders until then — setting them earlier is exactly the forking-paths cheating §9 prevents.
+3. **OSF pre-registration: DECIDED — out-of-scope for A1.** The internal freeze-hash (§9) is A1's pre-registration mechanism (sufficient for the internal go/no-go gate). Revisit OSF only if the result is later published or needs outsider-verifiable rigor — accepting it would make the approach public.
 
 ## 14. Decision log (key choices)
 
@@ -173,6 +173,8 @@ Faces/places; product cloud-vs-local; training/fine-tuning; CLIP instance matchi
 | 19 | Freeze-hash | add fields to existing hash / **build it** | **build it (new deliverable)** | The §12.4 hash doesn't exist yet (`io.py` only stamps `schema_version`). |
 | 20 | OCR distinctiveness | structural filter only / **+ wordfreq gate** | **add the distinctiveness gate** | Structural layers don't catch capitalized common words (`Flight`/`Date`). |
 | 21 | Frontend E2E | none / this channel / **future instrument only** | **instrument-scope only (recommended)** | This channel has no frontend; upgrades parent §12.7 "no Playwright". |
+| 22 | Tuning-value sourcing | set now / **defer to the tuning slice** | **defer (set on the tuning slice, methods in §6/§8)** | Setting τ/floor/gap/N by looking at the grading data = forking-paths p-hacking (§9); the real corpus + Task-19 split don't exist yet (human-decided 2026-06-22). |
+| 23 | OSF public pre-registration | in-scope now / HUMAN-OPS / **out-of-scope** | **out-of-scope (internal freeze-hash only)** | The freeze-hash (§9) keeps us honest for an internal go/no-go; OSF's public write-up exposes the approach and is only worth it if publishing externally (human-decided 2026-06-22). |
 
 ## 15. Open risks (residual)
 - **One-representative-per-cluster** can miss intra-cluster instance variation; v1 judges the centroid-nearest crop.
