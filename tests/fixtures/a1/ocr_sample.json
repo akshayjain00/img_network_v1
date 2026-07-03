@@ -1,0 +1,4 @@
+[
+  {"text": "Grandma's Kitchen", "conf": 0.95, "bbox": [0, 0, 1, 1]},
+  {"text": "blur", "conf": 0.3, "bbox": [0, 0, 1, 1]}
+]
