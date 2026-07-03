@@ -10,5 +10,5 @@ pythonpath = ["."]
 
 [tool.mypy]
 python_version = "3.10"
-files = ["src/connections", "src/device.py", "src/image_meta.py", "src/preflight.py", "tests/test_connections_engine.py", "tests/test_connections_io.py", "tests/test_connections_cli.py", "tests/test_connections_rating.py", "tests/test_connections_arms.py", "tests/test_device.py", "tests/test_image_meta.py", "tests/test_preflight.py", "tests/test_a1_imports.py", "tests/test_a1_types.py", "tests/test_a1_cluster.py", "tests/test_a1_extract.py", "tests/test_a1_canonicalize.py", "tests/test_a1_bridge.py", "tests/test_a1_surprise.py", "tests/test_a1_surprise_props.py", "tests/test_a1_match.py"]
+files = ["src/connections", "src/device.py", "src/image_meta.py", "src/preflight.py", "tests/test_connections_engine.py", "tests/test_connections_io.py", "tests/test_connections_cli.py", "tests/test_connections_rating.py", "tests/test_connections_arms.py", "tests/test_device.py", "tests/test_image_meta.py", "tests/test_preflight.py", "tests/test_a1_imports.py", "tests/test_a1_types.py", "tests/test_a1_cluster.py", "tests/test_a1_extract.py", "tests/test_a1_canonicalize.py", "tests/test_a1_bridge.py", "tests/test_a1_surprise.py", "tests/test_a1_surprise_props.py", "tests/test_a1_match.py", "tests/test_a1_diversity.py"]
 ignore_missing_imports = true

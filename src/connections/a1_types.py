@@ -33,6 +33,12 @@ class Bridge:
     image_ids: tuple[str, ...]
     cluster_ids: tuple[int, ...]
     identity_meaningful: bool
+    # Sorted union of the canonical entities appearing across this bridge's
+    # member images (the anchor plus co-occurring entities). This is the basis
+    # for the §3.4 MMR entity-overlap vector; it is NOT part of the locked
+    # ``ScoredBridge.to_dict`` payload (§12.6) and defaults to empty so the
+    # 5-arg positional construction used by the earlier tasks/tests still holds.
+    member_entities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

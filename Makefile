@@ -12,4 +12,4 @@ verify:
 	       tests/test_a1_extract.py tests/test_a1_canonicalize.py \
 	       tests/test_a1_bridge.py \
 	       tests/test_a1_surprise.py tests/test_a1_surprise_props.py \
-	       tests/test_a1_match.py -q
+	       tests/test_a1_match.py tests/test_a1_diversity.py -q

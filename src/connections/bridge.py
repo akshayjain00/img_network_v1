@@ -15,8 +15,11 @@ An entity clears the floor and is emitted as a :class:`Bridge` iff:
 
 The emitted ``Bridge`` carries all of the entity's image ids and the SORTED set
 of qualifying cluster ids (small/noise clusters are excluded from the carried
-ids), with ``identity_meaningful = identity_fn(entity)``. Output is sorted by
-entity so the result is fully deterministic.
+ids), with ``identity_meaningful = identity_fn(entity)``. It also carries the
+SORTED union of the canonical entities across its member images
+(``member_entities``, the §3.4 MMR entity-overlap basis), reconstructed from the
+complete inverse ``entity_to_images`` map. Output is sorted by entity so the
+result is fully deterministic.
 
 The inputs are plain data (the model-free seam): the heavy upstream tasks hand
 over dicts/sets, so this module imports nothing but :class:`Bridge` — no torch,
@@ -49,6 +52,14 @@ def detect_bridges(
     """
     ceiling = common_ceiling * n_photos
 
+    # Per-image canonical-entity sets, reconstructed from the (complete) inverse
+    # ``entity_to_images`` map. Each emitted bridge carries the SORTED union of
+    # the entities across its member images (§3.4 MMR entity-overlap basis).
+    image_to_entities: dict[str, set[str]] = {}
+    for ent, imgs in entity_to_images.items():
+        for img in imgs:
+            image_to_entities.setdefault(img, set()).add(ent)
+
     bridges: list[Bridge] = []
     for entity, images in entity_to_images.items():
         df = len(images)
@@ -65,6 +76,10 @@ def detect_bridges(
         if len(qualifying) < 2:
             continue
 
+        member_entities: set[str] = set()
+        for img in images:
+            member_entities |= image_to_entities.get(img, set())
+
         bridges.append(
             Bridge(
                 entity=entity,
@@ -72,6 +87,7 @@ def detect_bridges(
                 image_ids=tuple(sorted(images)),
                 cluster_ids=tuple(sorted(qualifying)),
                 identity_meaningful=identity_fn(entity),
+                member_entities=tuple(sorted(member_entities)),
             )
         )
 
