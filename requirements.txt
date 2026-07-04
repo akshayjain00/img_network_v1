@@ -15,3 +15,5 @@ click>=8.1  # spaCy imports click at module load; modern typer no longer declare
 # umap-learn>=0.5  # OPTIONAL clustering fallback only (ABI-fragile under numpy<2)
 # ocrmac>=1.0 ; sys_platform == 'darwin'  # OPTIONAL Apple Vision OCR (macOS-only)
 # anthropic>=0.40  # OPTIONAL A1-validation VLM
+# einops>=0.7  # OPTIONAL: florence2_vlm/florence2_ocr local backend (Florence-2 remote code)
+# timm>=0.9  # OPTIONAL: florence2_vlm/florence2_ocr local backend (Florence-2 remote code)
