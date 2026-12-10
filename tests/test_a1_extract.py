@@ -12,6 +12,8 @@ from pathlib import Path
 from src.connections.extract_entities import (
     build_entity_record,
     extract_corpus,
+    florence_labels_to_entities,
+    florence_ocr_to_spans,
     parse_ocr_response,
     parse_vlm_response,
 )
@@ -85,6 +87,43 @@ def test_build_record_drops_low_conf_ocr_from_entities_and_spans():
     assert "KEEP" in rec["entities"]
     assert "drop" not in rec["entities"]
     assert [s["text"] for s in rec["ocr_text"]] == ["KEEP"]
+
+
+def test_florence_labels_dedupe_strip_and_feed_parse_vlm_response():
+    payload = {
+        "<DENSE_REGION_CAPTION>": {
+            "labels": ["red ceramic mug</s>", " red ceramic mug ", "wooden table", 42],
+            "bboxes": [[0, 0, 1, 1]] * 4,
+        }
+    }
+    shaped = florence_labels_to_entities(payload, "<DENSE_REGION_CAPTION>")
+    # canonical {"entities": [...]} shape, deduped, </s> stripped, non-str dropped
+    assert shaped == {"entities": ["red ceramic mug", "wooden table"]}
+    assert parse_vlm_response(shaped) == ["red ceramic mug", "wooden table"]
+
+
+def test_florence_labels_garbage_never_raises():
+    for bad in [None, [], "x", 7, {}, {"<OD>": {"labels": "not-a-list"}}]:
+        assert florence_labels_to_entities(bad, "<OD>") == {"entities": []}
+
+
+def test_florence_ocr_spans_shape_and_conf_pass_floor():
+    payload = {
+        "<OCR_WITH_REGION>": {
+            "labels": ["</s>PORTER", "  ", "Grandma's Kitchen"],
+            "quad_boxes": [[0, 0, 1, 0, 1, 1, 0, 1], [0] * 8, [2, 2, 3, 2, 3, 3, 2, 3]],
+        }
+    }
+    spans = parse_ocr_response(florence_ocr_to_spans(payload), conf_floor=0.5)
+    # conf fixed at 1.0 clears the default floor; blank label dropped.
+    assert [s["text"] for s in spans] == ["PORTER", "Grandma's Kitchen"]
+    assert all(s["conf"] == 1.0 for s in spans)
+    assert spans[0]["bbox"] == [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+
+
+def test_florence_ocr_garbage_never_raises():
+    for bad in [None, [], "x", {}, {"<OCR_WITH_REGION>": {"labels": ["a"]}}]:
+        assert florence_ocr_to_spans(bad) == []
 
 
 def test_extract_corpus_enumerates_via_manifest_and_writes_jsonl(tmp_path: Path):

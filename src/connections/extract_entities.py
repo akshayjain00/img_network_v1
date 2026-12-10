@@ -14,10 +14,14 @@ Design:
 * :func:`extract_corpus` is the impure orchestrator. The VLM/OCR backends are
   INJECTED (``vlm_fn``/``ocr_fn``), so tests drive it with canned fixtures and
   never touch the network, model weights, or an API key.
-* The real backends (:func:`claude_haiku_vlm`, :func:`ocrmac_ocr`) lazy-import
-  ``anthropic``/``ocrmac`` INSIDE the function body so this module imports
-  cheaply and never pulls torch or a hard cloud/OCR dependency. They are
-  validation-only and are NOT exercised by tests (see their docstrings).
+* The real backends (:func:`claude_haiku_vlm`, :func:`ocrmac_ocr`, and the
+  local no-cloud :func:`florence2_vlm`/:func:`florence2_ocr` pair) lazy-import
+  ``anthropic``/``ocrmac``/``torch`` INSIDE the function body so this module
+  imports cheaply and never pulls torch or a hard cloud/OCR dependency. They are
+  validation-only and are NOT exercised by tests (see their docstrings). The
+  Florence-2 pair needs no API key and no photo egress — it removes the cloud
+  provisioning/consent gate from the feasibility run and is deterministic for a
+  pinned model version.
 """
 
 from __future__ import annotations
@@ -47,6 +51,12 @@ _VLM_PROMPT = (
 _OPENAI_MODEL = "gpt-4o-mini"
 _GEMINI_MODEL = "gemini-2.5-flash"
 _OPENAI_MAX_PX = 512
+
+# Florence-2 local backend constants (no-cloud alternative to the VLM backends;
+# adopted from pixlstash's local-inference approach). MIT-licensed model.
+_FLORENCE_MODEL = "microsoft/Florence-2-base"
+_FLORENCE_ENTITY_TASK = "<DENSE_REGION_CAPTION>"
+_FLORENCE_OCR_TASK = "<OCR_WITH_REGION>"
 _OPENAI_PROMPT = (
     "List the distinct, concrete visual entities in this photo — physical "
     "objects, places, landmarks, and brands — as a JSON object "
@@ -105,6 +115,58 @@ def parse_ocr_response(raw: list[dict[str, Any]], *, conf_floor: float = 0.5) ->
         if float(conf) < conf_floor:
             continue
         spans.append(OcrSpan(text=str(text), conf=float(conf), bbox=[float(c) for c in bbox]))
+    return spans
+
+
+def florence_labels_to_entities(payload: Any, task: str) -> dict[str, Any]:
+    """Convert a Florence-2 post-processed payload to the canonical VLM shape.
+
+    Florence-2's ``post_process_generation`` returns ``{task: {"labels": [...],
+    "bboxes"/"quad_boxes": [...]}}``. This pulls the labels, strips whitespace
+    and the model's ``</s>`` markers, and de-duplicates preserving order, so the
+    result feeds :func:`parse_vlm_response` unchanged. Garbage input yields
+    ``{"entities": []}``; never raises.
+    """
+    if not isinstance(payload, dict):
+        return {"entities": []}
+    inner = payload.get(task)
+    if not isinstance(inner, dict) or not isinstance(inner.get("labels"), list):
+        return {"entities": []}
+    entities: list[str] = []
+    for label in inner["labels"]:
+        if not isinstance(label, str):
+            continue
+        text = label.replace("</s>", "").strip()
+        if text and text not in entities:
+            entities.append(text)
+    return {"entities": entities}
+
+
+def florence_ocr_to_spans(payload: Any) -> list[dict[str, Any]]:
+    """Convert a Florence-2 ``<OCR_WITH_REGION>`` payload to OCR-span dicts.
+
+    Returns ``{"text", "conf", "bbox"}`` dicts in the :func:`parse_ocr_response`
+    shape. Florence-2 reports no per-span confidence, so ``conf`` is fixed at
+    ``1.0`` (a detection IS the confidence signal — spans it doesn't trust are
+    simply not emitted). Garbage input yields ``[]``; never raises.
+    """
+    if not isinstance(payload, dict):
+        return []
+    inner = payload.get(_FLORENCE_OCR_TASK)
+    if not isinstance(inner, dict):
+        return []
+    labels = inner.get("labels")
+    boxes = inner.get("quad_boxes")
+    if not isinstance(labels, list) or not isinstance(boxes, list):
+        return []
+    spans: list[dict[str, Any]] = []
+    for label, box in zip(labels, boxes):
+        if not isinstance(label, str) or not isinstance(box, list):
+            continue
+        text = label.replace("</s>", "").strip()
+        if not text:
+            continue
+        spans.append({"text": text, "conf": 1.0, "bbox": [float(c) for c in box]})
     return spans
 
 
@@ -326,6 +388,88 @@ def gemini_vlm(image_path: Path) -> dict[str, Any]:
             raise
     text = payload["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(text)
+
+
+_FLORENCE_CACHE: tuple[Any, Any] | None = None
+
+
+def _florence2() -> tuple[Any, Any]:
+    """Load-once (model, processor) for the Florence-2 local backends.
+
+    Lazy-imports torch/transformers inside the function; downloads the
+    MIT-licensed ``microsoft/Florence-2-base`` weights from HuggingFace Hub on
+    first use (like the CLIP extractor). ``trust_remote_code`` is required —
+    Florence-2 ships its modelling code with the checkpoint.
+    """
+    global _FLORENCE_CACHE
+    if _FLORENCE_CACHE is None:
+        from transformers import AutoModelForCausalLM, AutoProcessor
+
+        from src.device import resolve_device
+
+        device = resolve_device()
+        # Any: transformers' stub types .to() as taking a PreTrainedModel, not a device string.
+        model: Any = AutoModelForCausalLM.from_pretrained(_FLORENCE_MODEL, trust_remote_code=True)
+        model = model.to(device)
+        model.eval()
+        processor = AutoProcessor.from_pretrained(_FLORENCE_MODEL, trust_remote_code=True)
+        _FLORENCE_CACHE = (model, processor)
+    return _FLORENCE_CACHE
+
+
+def _florence_run(image_path: Path, task: str) -> dict[str, Any]:
+    """Run one Florence-2 task on one image; returns the post-processed payload.
+
+    Greedy-beam, no sampling — the output is deterministic for a given model
+    version, so an entities.jsonl built with this backend is reproducible (the
+    property the cloud backends cannot offer).
+    """
+    import torch
+    from PIL import Image
+
+    model, processor = _florence2()
+    device = next(model.parameters()).device
+    with Image.open(image_path) as src:
+        image = src.convert("RGB")
+    inputs = processor(text=task, images=image, return_tensors="pt").to(device)
+    with torch.no_grad():
+        generated = model.generate(
+            input_ids=inputs["input_ids"],
+            pixel_values=inputs["pixel_values"],
+            max_new_tokens=1024,
+            num_beams=3,
+            do_sample=False,
+        )
+    text = processor.batch_decode(generated, skip_special_tokens=False)[0]
+    result: dict[str, Any] = processor.post_process_generation(
+        text, task=task, image_size=(image.width, image.height)
+    )
+    return result
+
+
+def florence2_vlm(image_path: Path) -> dict[str, Any]:
+    """Local Florence-2 entity backend — no API key, no photo egress.
+
+    The no-cloud alternative to :func:`claude_haiku_vlm`/:func:`openai_vlm`
+    (adopted from pixlstash's local-ONNX-tagger approach): dense region captions
+    become the entity list via :func:`florence_labels_to_entities`. Deterministic
+    for a pinned model version. Behind the injected-backend seam; not exercised
+    by unit tests (its real test is the Task 8 smoke).
+    """
+    return florence_labels_to_entities(
+        _florence_run(image_path, _FLORENCE_ENTITY_TASK), _FLORENCE_ENTITY_TASK
+    )
+
+
+def florence2_ocr(image_path: Path) -> list[dict[str, Any]]:
+    """Local Florence-2 OCR backend — the cross-platform ocrmac replacement.
+
+    ``<OCR_WITH_REGION>`` spans via :func:`florence_ocr_to_spans` (``conf=1.0``;
+    Florence-2 reports no per-span confidence). Unlike :func:`ocrmac_ocr` this
+    runs anywhere torch runs, so the §3.5 OCR identity channel is no longer
+    macOS-only. Behind the injected-backend seam; not exercised by unit tests.
+    """
+    return florence_ocr_to_spans(_florence_run(image_path, _FLORENCE_OCR_TASK))
 
 
 def ocrmac_ocr(image_path: Path) -> list[dict[str, Any]]:

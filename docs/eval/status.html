@@ -1,0 +1,259 @@
+<title>img_network State Review</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; three evidence visuals, each led by a one-sentence conclusion; status carried by a labelled chip, never colour alone. */
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --fg:#161b22; --muted:#5b6672; --line:#d9dee5; --accent:#1f5fbf;
+  --ok:#17794a; --ok-bg:#dff3e8;
+  --unv:#1c5fa8; --unv-bg:#dfeaf8;
+  --part:#8a5a00; --part-bg:#fbeecb;
+  --none:#55606c; --none-bg:#e7eaee;
+  --drop:#7a4a4a; --drop-bg:#f3e3e3;
+  --extra:#6a3fa0; --extra-bg:#ece3f7;
+  --display:"Space Grotesk","Inter",system-ui,sans-serif;
+  --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#12161c; --surface:#1a2029; --fg:#e7ebf0; --muted:#9aa6b3; --line:#2e3742; --accent:#7fb0f5;
+  --ok:#6fd3a0; --ok-bg:#173527; --unv:#8fbdf2; --unv-bg:#17304d; --part:#f0c665; --part-bg:#3d3112;
+  --none:#aab4bf; --none-bg:#2a323c; --drop:#e0a5a5; --drop-bg:#3b2424; --extra:#c4a5ee; --extra-bg:#2f2443;
+  color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#12161c; --surface:#1a2029; --fg:#e7ebf0; --muted:#9aa6b3; --line:#2e3742; --accent:#7fb0f5;
+  --ok:#6fd3a0; --ok-bg:#173527; --unv:#8fbdf2; --unv-bg:#17304d; --part:#f0c665; --part-bg:#3d3112;
+  --none:#aab4bf; --none-bg:#2a323c; --drop:#e0a5a5; --drop-bg:#3b2424; --extra:#c4a5ee; --extra-bg:#2f2443;
+  color-scheme:dark }
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.55}
+.wrap{max-width:1040px;margin:0 auto;padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:36px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:30px} h2{font-size:21px} h3{font-size:15px;letter-spacing:.02em}
+p{margin:0;max-width:68ch}
+a{color:var(--accent);text-underline-offset:2px} a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+code,.mono{font-family:var(--mono);font-size:.88em}
+.muted{color:var(--muted)}
+.meta{font-family:var(--mono);font-size:12.5px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;white-space:pre;margin:0}
+section{display:flex;flex-direction:column;gap:14px}
+.claim{font-size:16.5px;font-weight:500;border-left:3px solid var(--accent);padding-left:12px;max-width:72ch}
+.decision{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.chip{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.s-ok{color:var(--ok);background:var(--ok-bg)} .s-unv{color:var(--unv);background:var(--unv-bg)}
+.s-part{color:var(--part);background:var(--part-bg)} .s-none{color:var(--none);background:var(--none-bg)}
+.s-drop{color:var(--drop);background:var(--drop-bg)} .s-extra{color:var(--extra);background:var(--extra-bg)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13px;color:var(--muted)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.lane{display:flex;flex-direction:column;gap:8px}
+.lane-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+.stages{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:8px}
+.stage{background:var(--surface);border:1px solid var(--line);border-top:4px solid var(--none);border-radius:6px;padding:10px 11px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.stage.ok{border-top-color:var(--ok)} .stage.unv{border-top-color:var(--unv)} .stage.part{border-top-color:var(--part)}
+.stage.none{border-top-color:var(--none)} .stage.extra{border-top-color:var(--extra)}
+.stage b{font-weight:600;font-size:14px} .stage small{font-size:12.5px;color:var(--muted);line-height:1.4}
+.stage .n{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:760px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-family:var(--display);font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);background:var(--bg);position:sticky;top:0}
+tr:last-child td{border-bottom:0}
+td.d{font-family:var(--mono);font-size:12px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+td.gap{background:var(--bg);color:var(--muted);font-style:italic}
+ol.pending{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;counter-reset:p}
+ol.pending li{counter-increment:p;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px 10px 46px;position:relative}
+ol.pending li::before{content:"P" counter(p);position:absolute;left:12px;top:10px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+ol.pending b{font-weight:600} .blocks{font-size:12.5px;color:var(--muted);display:block;margin-top:3px}
+.tier{font-family:var(--display);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;max-width:74ch}
+footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:6px}
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <p class="muted mono">docs/eval · read-only review · 17 Nov 2026 · code at <a href="https://github.com/akshayjain00/img_network_v1/commit/f52b97af7c85a65627293c651cea3e421513cbf8">f52b97a</a></p>
+  <h1>img_network state review</h1>
+<pre class="meta">What this is:       The verified state of img_network: what runs, what was planned, what is left.
+Who it's for:       The project owner and anyone they forward it to; no code knowledge needed.
+What to do with it: Start here, then read critique.md, recommendations.md and way-forward.md, in that order.
+Status:             reviewed (18 status claims blind-checked: 16 held, 2 corrected)</pre>
+  <div class="decision">
+    <h3>The decision</h3>
+    <p><b>Freeze design work and the same-object checker. Test the core idea on a real photo collection first.</b></p>
+    <p>The February photo web works. The June experiment is honest but too small to count. The newer "same thing in two unrelated photos" idea has produced no genuine example on the 196 photos available, and the machinery built to judge it has nothing to judge.</p>
+    <p class="muted">Entry point: this page. Companion files: <a href="critique.md">critique.md</a> · <a href="recommendations.md">recommendations.md</a> · <a href="way-forward.md">way-forward.md</a> · evidence log <a href="https://github.com/akshayjain00/img_network_v1/blob/eval/2026-11-state-review/coordination/BOARD.md">coordination/BOARD.md</a> · decisions <a href="https://github.com/akshayjain00/img_network_v1/blob/eval/2026-11-state-review/coordination/DECISIONS.md">coordination/DECISIONS.md</a></p>
+  </div>
+</header>
+
+<section id="map">
+  <h2>1 · Pipeline map</h2>
+  <p class="claim">The original photo web runs end to end; the newer research layers get thinner the further they go, and the last five stages have no data flowing into them.</p>
+  <div class="legend">
+    <span><i class="chip s-ok">verified</i> built, and run in this review</span>
+    <span><i class="chip s-unv">unverified</i> built, not run here</span>
+    <span><i class="chip s-part">partial</i> runs, but short of the plan</span>
+    <span><i class="chip s-none">not started</i></span>
+    <span><i class="chip s-extra">never planned</i></span>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head"><h3>Layer 1 · Photo web (February)</h3><span class="muted">one command, <code>python main.py run</code></span></div>
+    <div class="stages">
+      <div class="stage ok"><span class="n">1</span><b>Scan photos</b><i class="chip s-ok">verified</i><small>196 photos found, 196 unchanged. <a href="https://github.com/akshayjain00/img_network_v1/blob/eval/2026-11-state-review/coordination/BOARD.md">check V-1</a></small></div>
+      <div class="stage unv"><span class="n">2</span><b>Tag photos</b><i class="chip s-unv">unverified</i><small>Could not run: this network blocks the model download. Last success 19 Jun, 196 of 196, per local log. <a href="https://github.com/akshayjain00/img_network_v1/blob/eval/2026-11-state-review/coordination/DECISIONS.md">D-011</a></small></div>
+      <div class="stage ok"><span class="n">3</span><b>Build the web</b><i class="chip s-ok">verified</i><small>230 nodes, 1,049 links from the real data. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/build_graph.py">build_graph.py</a> · V-1</small></div>
+      <div class="stage ok"><span class="n">4</span><b>Draw it (flat, 2D)</b><i class="chip s-ok">verified</i><small>One interactive page, 314 KB. No 3D library in it. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/visualize.py">visualize.py</a> · V-1</small></div>
+      <div class="stage unv"><span class="n">5</span><b>Search by words</b><i class="chip s-unv">unverified</i><small>Needs the same blocked model. No test covers it. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/search.py">search.py</a></small></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head"><h3>Layer 2 · First experiment, "A0" (19 June)</h3><span class="muted">similar-looking photos from different folders</span></div>
+    <div class="stages">
+      <div class="stage ok"><span class="n">6</span><b>Pick 15 pairs</b><i class="chip s-ok">verified</i><small>Same output twice, and identical to the June file. Its "surprise" score is a fixed 1.0. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/engine.py">engine.py</a> · V-3</small></div>
+      <div class="stage part"><span class="n">7</span><b>Blind rating sheet</b><i class="chip s-part">partial</i><small>Plan: 3 groups, 45 cards. Run: 2 groups, 30 cards. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/gate_a_rating_log.csv">rating log</a></small></div>
+      <div class="stage part"><span class="n">8</span><b>Verdict</b><i class="chip s-part">partial</i><small>Numbers re-computed and match: 14 of 15 vs 10 of 15, p = 0.169. Formally inconclusive: 196 photos, floor was 250. The shipped command prints "PASS". <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/docs/superpowers/gate-a-verdict.md">verdict doc</a> · V-2, V-4</small></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head"><h3>Layer 3 · Second experiment, "A1" (20 June – 4 July)</h3><span class="muted">the same thing recurring in unrelated photos; no single command runs it</span></div>
+    <div class="stages">
+      <div class="stage part"><span class="n">9</span><b>Name what is in each photo</b><i class="chip s-part">partial</i><small>Ran once on 21 Jun through a cloud service. No saved answers to replay, and two needed packages are not declared. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/extract_entities.py">extract_entities.py</a></small></div>
+      <div class="stage ok"><span class="n">10</span><b>Tidy the names</b><i class="chip s-ok">verified</i><small>1,225 raw names become 1,159. Merges spellings, not synonyms. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/canonicalize.py">canonicalize.py</a> · V-5</small></div>
+      <div class="stage ok"><span class="n">11</span><b>Group photos by scene</b><i class="chip s-ok">verified</i><small>22 groups; 73 of 196 photos fit none. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/cluster.py">cluster.py</a> · V-5</small></div>
+      <div class="stage part"><span class="n">12</span><b>Find bridges</b><i class="chip s-part">partial</i><small>Runs, and repeats exactly. But it matches words, not objects: 91 found, top scorers are stray characters. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/bridge.py">bridge.py</a> · V-6</small></div>
+      <div class="stage ok"><span class="n">13</span><b>Score and pair them</b><i class="chip s-ok">verified</i><small>1 bridge passes; 1 comparison can be built. The plan needs 30. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/scripts/a1_feasibility_probe.py">probe script</a> · V-5</small></div>
+      <div class="stage unv"><span class="n">14</span><b>Variety filter</b><i class="chip s-unv">unverified</i><small>Passes its own tests. Nothing calls it. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/diversity.py">diversity.py</a></small></div>
+      <div class="stage unv"><span class="n">15</span><b>Split, cards, freeze, verdict</b><i class="chip s-unv">unverified</i><small>Four files, tests only, not on the main branch. No rating sheet can be produced from them. <a href="https://github.com/akshayjain00/img_network_v1/compare/codex/image-kg-mvp...claude/continue-and-proceed-9otdad">the 5 unmerged commits</a></small></div>
+      <div class="stage unv"><span class="n">16</span><b>On-laptop naming model</b><i class="chip s-unv">unverified</i><small>Added 4 Jul. Nothing calls it and no output file is newer than it. <a href="https://github.com/akshayjain00/img_network_v1/commit/f52b97a">f52b97a</a></small></div>
+      <div class="stage none"><span class="n">17</span><b>Same-object checker</b><i class="chip s-none">not started</i><small>190-line design, no code. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/docs/superpowers/specs/2026-06-22-img-network-a1-same-instance-verifier-design.md">design</a></small></div>
+      <div class="stage none"><span class="n">18</span><b>500+ photos, 3+ raters</b><i class="chip s-none">not started</i><small>196 photos locally. No rater data anywhere.</small></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head"><h3>Layer 4 · The explorable view, "Gate B"</h3><span class="muted">waits on a pass from layer 3</span></div>
+    <div class="stages">
+      <div class="stage none"><span class="n">19</span><b>Explorer prototype</b><i class="chip s-none">not started</i><small>Named in the first design, never planned in detail. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/docs/superpowers/specs/2026-06-19-img-network-hidden-connections-spike-design.md">design §7</a></small></div>
+      <div class="stage extra"><span class="n">20</span><b>3D view</b><i class="chip s-extra">never planned</i><small>No document on any branch plans one, and no code exists. The README's "graph mesh" is the flat view.</small></div>
+    </div>
+  </div>
+  <p class="muted">Tests: 168 pass. The project's own gate, <code>make verify</code>, fails on one type error (<a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/connections/extract_entities.py#L412">extract_entities.py:412</a>).</p>
+</section>
+
+<section id="timeline">
+  <h2>2 · Original roadmap vs what was built</h2>
+  <p class="claim">The plan was rewritten three times in four days, each time adding checks; the building kept pace until 21 June, then design carried on alone.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th>Date</th><th>What the roadmap said</th><th>What was actually built</th></tr></thead>
+    <tbody>
+    <tr><td class="d">2026-02-12</td><td><b>Version 0.</b> A personal photo web: tag, link, draw, search. <a href="https://github.com/akshayjain00/img_network_v1/blob/91c584d/README.md">README @ 91c584d</a></td><td>All of it, in one commit. <i class="chip s-ok">verified</i> for stages 1, 3, 4. <a href="https://github.com/akshayjain00/img_network_v1/commit/91c584d">91c584d</a></td></tr>
+    <tr><td class="d">2026-06-19</td><td><b>Version 1.</b> Pivot to "hidden connections". Steps: a quick eyeball, then experiment A (A0, A1), then the explorer (B). 500 photos, 3-group blind rating. Four review rounds. <a href="https://github.com/akshayjain00/img_network_v1/commit/be1a397">be1a397</a> → <a href="https://github.com/akshayjain00/img_network_v1/commit/f10ed4b">f10ed4b</a></td><td>Pair picker, rating sheet and verdict rule, all in one day. <a href="https://github.com/akshayjain00/img_network_v1/commit/d739a10">d739a10</a> … <a href="https://github.com/akshayjain00/img_network_v1/commit/1768085">1768085</a>. The eyeball step has no record.</td></tr>
+    <tr><td class="d">2026-06-19</td><td class="gap">Result of A0 was meant to be pass, kill or tune.</td><td>Run on 196 photos with 2 groups. Result: "pass-like, formally inconclusive". The write-up adds that the method cannot improve with more photos. <a href="https://github.com/akshayjain00/img_network_v1/commit/b5ea9c3">b5ea9c3</a></td></tr>
+    <tr><td class="d">2026-06-20</td><td><b>Version 2.</b> New mechanism: rare named things that recur across unrelated scenes. Head-to-head rating by 3+ outsiders, 500–1,000 photos, six pass conditions. Three review rounds; 21 tasks. <a href="https://github.com/akshayjain00/img_network_v1/commit/91691fe">91691fe</a> → <a href="https://github.com/akshayjain00/img_network_v1/commit/640eed5">640eed5</a>, plan <a href="https://github.com/akshayjain00/img_network_v1/commit/d0113f3">d0113f3</a></td><td>Naming, tidying, grouping, bridge finder, scorer. <a href="https://github.com/akshayjain00/img_network_v1/commit/377ed44">377ed44</a> … <a href="https://github.com/akshayjain00/img_network_v1/commit/0f0ea0a">0f0ea0a</a> (20–21 Jun)</td></tr>
+    <tr><td class="d">2026-06-21</td><td>Task 8, the make-or-break count: 30+ buildable comparisons, or stop.</td><td>Smoke run on 196 photos: 1 buildable comparison, and that one is false. Recorded only in an untracked local note and in pull request 2. <a href="https://github.com/akshayjain00/img_network_v1/commit/b15e41c">b15e41c</a>, <a href="https://github.com/akshayjain00/img_network_v1/pull/2">PR #2</a>. Re-run in this review: same count (V-5).</td></tr>
+    <tr><td class="d">2026-06-22 → 06-29</td><td><b>Version 3.</b> Add a same-object checker so ordinary objects can count. Two parallel designs, then merged; seven more review rounds between them. <a href="https://github.com/akshayjain00/img_network_v1/commit/33a8d5a">33a8d5a</a> → <a href="https://github.com/akshayjain00/img_network_v1/commit/50489e1">50489e1</a></td><td class="gap">Nothing. No code and no build plan for the checker.</td></tr>
+    <tr><td class="d">2026-07-03 → 07-04</td><td>Later tasks of the version-2 plan: variety filter, rater split, cards, freeze, verdict.</td><td>Built as libraries with tests, with no data path into them. One merged (<a href="https://github.com/akshayjain00/img_network_v1/commit/3ee341a">3ee341a</a>); five left on a side branch with no pull request (<a href="https://github.com/akshayjain00/img_network_v1/commit/6675471">6675471</a> … <a href="https://github.com/akshayjain00/img_network_v1/commit/f52b97a">f52b97a</a>).</td></tr>
+    <tr><td class="d">2026-07-04 → 11-17</td><td class="gap">No roadmap change.</td><td class="gap">No commits for four and a half months.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Volume: 3,897 lines across three designs and three plans; 5,160 lines of program; 2,861 lines of tests. 32 of 80 commits are design or plan documents.</p>
+</section>
+
+<section id="pending">
+  <h2>3 · Pending work, in blocking order</h2>
+  <p class="claim">Two housekeeping items and three inputs stand between today and the one result that decides everything else.</p>
+  <div class="tier">Do first · unblocks everything</div>
+  <ol class="pending">
+    <li><b>Merge the five side-branch commits into the main branch.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: anyone cloning the main branch gets stale code. Evidence: <a href="https://github.com/akshayjain00/img_network_v1/compare/codex/image-kg-mvp...claude/continue-and-proceed-9otdad">branch comparison</a>, D-001.</span></li>
+    <li><b>Make setup repeatable.</b> Fix the type error, declare <code>openai</code>, <code>ocrmac</code>, <code>scipy</code> and the language model. <i class="chip s-none">not started</i><span class="blocks">Blocks: P5, P6. Evidence: first test run failed 5 of 168 until the language model was added by hand (D-010).</span></li>
+    <li><b>Find a permitted route to the tagging model's files.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P4 onward; no new photo can be processed on this machine today. Evidence: D-011.</span></li>
+  </ol>
+  <div class="tier">Then · the deciding experiment</div>
+  <ol class="pending" style="counter-reset:p 3">
+    <li><b>Load 500 or more real photos.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P6. Needs P3. Evidence: <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/docs/superpowers/specs/2026-06-20-img-network-a1-recurring-entity-bridges-design.md">version-2 design §6</a>; 196 photos on disk.</span></li>
+    <li><b>Filter junk text and save model answers for replay.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: a trustworthy P6. Needs P2. Evidence: V-6; <a href="recommendations.md">recommendations 2 and 3</a>.</span></li>
+    <li><b>Re-run the make-or-break count on the real collection.</b> <i class="chip s-part">partial</i> <span class="muted">smoke run only: 1, needs 30</span><span class="blocks">Blocks: P8 – P12. Needs P4, P5.</span></li>
+    <li><b>Owner looks at the top 20 bridges for an hour.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P8. Needs P6. This is the eyeball step from the first design that was skipped.</span></li>
+  </ol>
+  <div class="tier">Only if P6 and P7 pass</div>
+  <ol class="pending" style="counter-reset:p 7">
+    <li><b>Build the same-object checker.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P11. Evidence: design exists, no code, no build plan.</span></li>
+    <li><b>Wire the second experiment into one command, with a printable rating sheet and a way to read ratings back in.</b> <i class="chip s-unv">unverified</i> <span class="muted">parts exist as libraries</span><span class="blocks">Blocks: P11.</span></li>
+    <li><b>Recruit three or more outside raters.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P11.</span></li>
+    <li><b>Run the second experiment and record a verdict.</b> <i class="chip s-none">not started</i><span class="blocks">Blocks: P12 under the current plan.</span></li>
+    <li><b>Build the explorer, with a 2D view and an optional 3D toggle.</b> <i class="chip s-none">not started</i><span class="blocks">Can be pulled forward by choosing Alternative A in <a href="way-forward.md">way-forward.md</a>.</span></li>
+  </ol>
+  <div class="tier">Housekeeping · blocks nothing</div>
+  <ul class="plain">
+    <li>The README still describes only the February version (one revision, <a href="https://github.com/akshayjain00/img_network_v1/commits/f52b97a/README.md">history</a>).</li>
+    <li><code>python main.py verdict</code> prints "PASS" where the written verdict says inconclusive (V-4).</li>
+    <li>Three hand-made pages (<code>viz/roadmap.html</code>, <code>viz/spec-review.html</code>, <code>viz/rating.html</code>) and all run data exist only on one laptop (D-007). The June verdict cannot be reproduced from the repository alone: it needs the untracked answer key (blind check, D-016).</li>
+    <li>Running <code>python main.py rating</code> again would overwrite that answer key (<a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/main.py#L293">main.py:293</a>).</li>
+    <li>Screenshots in the collection put private text into the saved model output, including payment details. Exclude screenshots before any cloud run (blind check, D-016).</li>
+    <li>A second clone on the Desktop is one commit behind and holds nothing unique (D-003).</li>
+  </ul>
+</section>
+
+<section id="items">
+  <h2>4 · Every roadmap item and its status</h2>
+  <p class="claim">Of 43 planned items, 4 are built and verified, 5 are built but unverified, 9 are partial, 14 are not started and 11 were dropped along the way.</p>
+  <div class="legend"><span><i class="chip s-drop">dropped</i> removed by a later version of the plan, or silently abandoned</span></div>
+  <div class="tablebox"><table>
+    <thead><tr><th>ID</th><th>Planned item</th><th>Phase</th><th>Status</th><th>Evidence</th></tr></thead>
+    <tbody id="rows">
+    <tr><td class="d">R-01</td><td>Tag photos, build the web, draw it</td><td>Feb</td><td><i class="chip s-part">partial</i></td><td>Web and drawing verified (V-1). Tagging not run here (D-011).</td></tr>
+    <tr><td class="d">R-02</td><td>Three kinds of link</td><td>Feb</td><td><i class="chip s-ok">verified</i></td><td>319 + 705 + 25 links in the rebuilt web (V-1).</td></tr>
+    <tr><td class="d">R-03</td><td>Search by words</td><td>Feb</td><td><i class="chip s-unv">unverified</i></td><td>Blocked model; no test. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/src/search.py">search.py</a></td></tr>
+    <tr><td class="d">R-04</td><td>Near-duplicate removal by image hash</td><td>Feb next steps</td><td><i class="chip s-drop">dropped</i></td><td>Dropped in <a href="https://github.com/akshayjain00/img_network_v1/commit/bfd8147">bfd8147</a>.</td></tr>
+    <tr><td class="d">R-05</td><td>Confidence charts for detected objects</td><td>Feb next steps</td><td><i class="chip s-drop">dropped</i></td><td>Absent after <a href="https://github.com/akshayjain00/img_network_v1/blob/91c584d/docs/LEARNINGS.md">LEARNINGS @ 91c584d</a>.</td></tr>
+    <tr><td class="d">R-06</td><td>Links based on when photos were taken</td><td>Feb next steps</td><td><i class="chip s-part">partial</i></td><td>Capture time is stored for 196 of 196 photos (preflight run). No time links.</td></tr>
+    <tr><td class="d">R-07</td><td>A fixed list of test searches</td><td>Feb next steps</td><td><i class="chip s-drop">dropped</i></td><td>No such file on any branch.</td></tr>
+    <tr><td class="d">R-08</td><td>Quick eyeball of raw pairs before building</td><td>pre-A0</td><td><i class="chip s-none">not started</i></td><td>No record found. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/docs/superpowers/specs/2026-06-19-img-network-hidden-connections-spike-design.md">design §11 step 0</a></td></tr>
+    <tr><td class="d">R-09</td><td>Pair picker</td><td>A0</td><td><i class="chip s-ok">verified</i></td><td>V-3. <a href="https://github.com/akshayjain00/img_network_v1/commit/d739a10">d739a10</a></td></tr>
+    <tr><td class="d">R-10</td><td>Command-line entry for the pair picker</td><td>A0</td><td><i class="chip s-ok">verified</i></td><td><code>main.py connections</code> run twice (V-3).</td></tr>
+    <tr><td class="d">R-11</td><td>Blind rating with three groups</td><td>A0</td><td><i class="chip s-part">partial</i></td><td>Two groups, 30 cards (V-2).</td></tr>
+    <tr><td class="d">R-12</td><td>Photo pre-check, capture time, thumbnails, Mac graphics chip</td><td>A0 data</td><td><i class="chip s-ok">verified</i></td><td><code>main.py preflight</code>: 196 recognised, 0 unsupported. Tests pass.</td></tr>
+    <tr><td class="d">R-13</td><td>Support for iPhone-format photos</td><td>A0 data</td><td><i class="chip s-none">not started</i></td><td>Conditional; 0 such files today.</td></tr>
+    <tr><td class="d">R-14</td><td>About 500 real photos, floor 250</td><td>A0</td><td><i class="chip s-none">not started</i></td><td>196 on disk.</td></tr>
+    <tr><td class="d">R-15</td><td>Half-day effort limit</td><td>A0</td><td><i class="chip s-drop">dropped</i></td><td>Not restated after version 1. Whether it was kept is [unverified].</td></tr>
+    <tr><td class="d">R-16</td><td>Extra test layers and a settings sweep</td><td>A0</td><td><i class="chip s-drop">dropped</i></td><td>Demoted in <a href="https://github.com/akshayjain00/img_network_v1/commit/5a95fa6">5a95fa6</a>.</td></tr>
+    <tr><td class="d">R-17</td><td>Theme groups as a kind of connection</td><td>A1 original</td><td><i class="chip s-part">partial</i></td><td>Kept only as the scene grouping (V-5).</td></tr>
+    <tr><td class="d">R-18</td><td>Recurring object by detector class</td><td>A1 original</td><td><i class="chip s-drop">dropped</i></td><td>Folded into bridges, <a href="https://github.com/akshayjain00/img_network_v1/commit/91691fe">91691fe</a>.</td></tr>
+    <tr><td class="d">R-19</td><td>Automatic labels for groups</td><td>A1 original</td><td><i class="chip s-drop">dropped</i></td><td>Superseded in <a href="https://github.com/akshayjain00/img_network_v1/commit/91691fe">91691fe</a>.</td></tr>
+    <tr><td class="d">R-20</td><td>Surprise score</td><td>A0 / A1</td><td><i class="chip s-part">partial</i></td><td>Folder-and-time version dropped; rarity-times-distance version runs (V-5).</td></tr>
+    <tr><td class="d">R-21</td><td>Alternative grouping method (UMAP)</td><td>A1</td><td><i class="chip s-drop">dropped</i></td><td>Fallback only, <a href="https://github.com/akshayjain00/img_network_v1/commit/f6fd038">f6fd038</a>; package commented out.</td></tr>
+    <tr><td class="d">R-22</td><td>Larger tagging model</td><td>lever</td><td><i class="chip s-drop">dropped</i></td><td>Absent after <a href="https://github.com/akshayjain00/img_network_v1/commit/f10ed4b">f10ed4b</a>.</td></tr>
+    <tr><td class="d">R-23</td><td>Explorer prototype and "feel" verdict</td><td>B</td><td><i class="chip s-none">not started</i></td><td>No plan document.</td></tr>
+    <tr><td class="d">R-24</td><td>Browser-driven end-to-end tests</td><td>B</td><td><i class="chip s-none">not started</i></td><td>Added, cut, then recommended again.</td></tr>
+    <tr><td class="d">R-25</td><td>Choice of viewer library</td><td>B</td><td><i class="chip s-none">not started</i></td><td>Deferred. See <a href="recommendations.md">recommendations 5 and 6</a>.</td></tr>
+    <tr><td class="d">R-26</td><td>"Invest" path after both experiments pass</td><td>after B</td><td><i class="chip s-none">not started</i></td><td>One paragraph in the first design.</td></tr>
+    <tr><td class="d">R-27</td><td>Database, multi-user, deployment</td><td>non-goal</td><td><i class="chip s-drop">dropped</i></td><td>Declared out of scope.</td></tr>
+    <tr><td class="d">R-28</td><td>Name things in photos by cloud model plus text reading</td><td>A1</td><td><i class="chip s-part">partial</i></td><td>One real run on disk (21 Jun). No replay cache. Not run here.</td></tr>
+    <tr><td class="d">R-29</td><td>Name tidying with a human-approved, frozen list</td><td>A1</td><td><i class="chip s-part">partial</i></td><td>Code runs (V-5). No approved list exists. Junk characters pass (V-6).</td></tr>
+    <tr><td class="d">R-30</td><td>Grouping, bridge finder, scorer, variety filter</td><td>A1</td><td><i class="chip s-part">partial</i></td><td>First three run (V-5). Variety filter is tests only.</td></tr>
+    <tr><td class="d">R-31</td><td>Make-or-break count</td><td>A1 task 8</td><td><i class="chip s-part">partial</i></td><td>Smoke run: 1 of 30 needed (V-5). No committed result file.</td></tr>
+    <tr><td class="d">R-32</td><td>Head-to-head rating sheet, trap questions, 3+ raters</td><td>A1</td><td><i class="chip s-unv">unverified</i></td><td>Card builder passes tests. No sheet can be printed. <a href="https://github.com/akshayjain00/img_network_v1/commit/44cdb3b">44cdb3b</a></td></tr>
+    <tr><td class="d">R-33</td><td>Frozen settings with a fingerprint; separate tuning and rating photos</td><td>A1</td><td><i class="chip s-unv">unverified</i></td><td>Tests only; never called. <a href="https://github.com/akshayjain00/img_network_v1/commit/9605f3e">9605f3e</a>, <a href="https://github.com/akshayjain00/img_network_v1/commit/6675471">6675471</a></td></tr>
+    <tr><td class="d">R-34</td><td>Real collection of 500–1,000 photos</td><td>A1 people and data</td><td><i class="chip s-none">not started</i></td><td>196 on disk.</td></tr>
+    <tr><td class="d">R-35</td><td>Recruit 4–5 raters</td><td>A1 people and data</td><td><i class="chip s-none">not started</i></td><td>No rater data on any branch.</td></tr>
+    <tr><td class="d">R-36</td><td>Week-2 "is it still interesting" check</td><td>A1</td><td><i class="chip s-unv">unverified</i></td><td>A function exists in the verdict file; tests only. <a href="https://github.com/akshayjain00/img_network_v1/commit/41bce3b">41bce3b</a></td></tr>
+    <tr><td class="d">R-37</td><td>Faces as things to link</td><td>after A1</td><td><i class="chip s-none">not started</i></td><td>Deferred by design.</td></tr>
+    <tr><td class="d">R-38</td><td>Naming model that runs on the laptop</td><td>B</td><td><i class="chip s-unv">unverified</i></td><td>Built ahead of plan; never called. <a href="https://github.com/akshayjain00/img_network_v1/commit/f52b97a">f52b97a</a></td></tr>
+    <tr><td class="d">R-39</td><td>Same-object checker</td><td>A1 extension</td><td><i class="chip s-none">not started</i></td><td>Design only.</td></tr>
+    <tr><td class="d">R-40</td><td>Junk-text filter and three other fixes due before the real run</td><td>A1</td><td><i class="chip s-none">not started</i></td><td>Junk still passes (V-6). The other three are [unverified].</td></tr>
+    <tr><td class="d">R-41</td><td>Object locator as a fallback</td><td>A1</td><td><i class="chip s-none">not started</i></td><td>Fallback only.</td></tr>
+    <tr><td class="d">R-42</td><td>Self-improving connection loop</td><td>after B</td><td><i class="chip s-none">not started</i></td><td>Marked future.</td></tr>
+    <tr><td class="d">R-43</td><td>Heavier statistics</td><td>deferred</td><td><i class="chip s-drop">dropped</i></td><td>Deferred by design.</td></tr>
+    <tr><td class="d">—</td><td>Two-group re-blinding scripts</td><td>—</td><td><i class="chip s-extra">never planned</i></td><td>Built to rescue the A0 rating. <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/scripts/reblind_rating.py">reblind_rating.py</a>, <a href="https://github.com/akshayjain00/img_network_v1/blob/f52b97a/scripts/gate_a_2arm_read.py">gate_a_2arm_read.py</a></td></tr>
+    <tr><td class="d">—</td><td>3D view</td><td>—</td><td><i class="chip s-extra">never planned</i></td><td>Not planned and not built.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<footer>
+  <span>How this was checked: all remotes fetched; both local clones inspected; tests and every runnable stage executed in a project-local environment on a scratch copy of the real 196-photo data; four evidence agents and one blind checker. Full commands in <a href="https://github.com/akshayjain00/img_network_v1/blob/eval/2026-11-state-review/coordination/BOARD.md">coordination/BOARD.md</a>.</span>
+  <span>Not verified in this review: photo tagging and word search (network block); any call to a cloud model (would send personal photos to a third party); the on-laptop naming model.</span>
+</footer>
+
+</div>
