@@ -130,11 +130,14 @@ Edit `config.yaml` for model names and thresholds:
 - `data/entities.partial.jsonl` holds the finished images of an interrupted extraction, with the
   backend, model, prompt hash and options that made them. The next extraction reuses them only if
   all of those are unchanged. Otherwise it stops, changes nothing, and names both settings: go back
-  to the saved settings to finish that run, or move the file away to start over (and pay again).
+  to the saved settings to finish that run, or move the file away to start over (and pay for its
+  images again, unless `entities.reuse.jsonl` already holds them for the new settings).
 - `data/entities.reuse.jsonl` holds the images of finished extractions with the settings that made
   them. A later extraction with the same settings reuses them and pays only for new or changed
   photos. Changed settings mean every image is extracted again, and the file is then replaced.
-  Delete it to force a fresh extraction.
+  An image that got no usable answer is not reused: a warning counts it and the next run asks again.
+  Photos are told apart by the manifest, so after changing one, rebuild the manifest with
+  `main.py run` first. To force a fresh extraction, delete this file and `entities.partial.jsonl`.
 - `data/entities.set-aside-<n>.jsonl` holds saved images that had left `metadata.jsonl` when a run
   finished. It is kept because it was paid for, and never read back.
 - Run one extraction at a time per data folder.

@@ -150,7 +150,8 @@ tests could load.)
 - **Rows that a finished run did not use** (their images left the manifest) move to
   `entities.set-aside-<n>.jsonl`, with a warning. They are kept, but never read back.
 - **A kill between the final write and the clean-up** is recognised by a digest of the finished result,
-  so the next run starts afresh.
+  so the next run with the same settings reuses everything and pays nothing; one with other settings
+  starts afresh.
 - **Not detected:** a provider changing a model behind the same name, new Florence-2 weights under the
   same name, a different compute device, and edits to a backend's own code (for example its image
   resizing) that do not touch a declared constant.

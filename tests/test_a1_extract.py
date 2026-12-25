@@ -15,6 +15,7 @@ import traceback
 import types
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -518,6 +519,84 @@ def test_resume_applies_the_current_conf_floor_to_saved_images(tmp_path: Path):
     records = _extract(dirs, FakeVlm(), conf_floor=0.2)
     assert records == _uninterrupted(tmp_path, conf_floor=0.2)
     assert "faint a" in records[0]["entities"]
+
+
+class OneOddReply(FakeVlm):
+    """Gives an unusable (or empty) reply for the image ``bad``."""
+
+    def __init__(self, reply, bad: str = "a", **kw):
+        super().__init__(**kw)
+        self.reply, self.bad = reply, bad
+
+    def __call__(self, path: Path) -> dict:
+        good = super().__call__(path)
+        return self.reply if path.stem == self.bad else good
+
+
+@pytest.mark.parametrize("reply", [{}, {"entities": "text"}, None])
+def test_an_unusable_reply_is_not_reused(tmp_path: Path, reply):
+    dirs = _manifest(tmp_path)
+    with pytest.warns(UserWarning, match="1 image"):
+        records = _extract(dirs, OneOddReply(reply))
+    assert len(records) == 4
+    rerun = FakeVlm()
+    assert _extract(dirs, rerun) == _uninterrupted(tmp_path)
+    assert rerun.calls == ["a"]
+
+
+def test_an_unusable_ocr_reply_is_not_reused(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+
+    @extract_entities.with_settings(lambda: {"backend": "fake-ocr"})
+    def broken_ocr(path: Path) -> Any:
+        return None if path.stem == "b" else _fake_ocr(path)
+
+    with pytest.warns(UserWarning, match="1 image"):
+        extract_corpus(*dirs, vlm_fn=FakeVlm(), ocr_fn=broken_ocr)
+    rerun = FakeVlm()
+    assert _extract(dirs, rerun) == _uninterrupted(tmp_path)
+    assert rerun.calls == ["b"]
+
+
+def test_an_unusable_reply_is_asked_again_when_an_interrupted_run_resumes(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        _extract(dirs, OneOddReply({}, stop_at="c"))
+    resumed = FakeVlm()
+    assert _extract(dirs, resumed) == _uninterrupted(tmp_path)
+    assert resumed.calls == ["a", "c", "d"]
+
+
+def test_a_valid_empty_answer_is_reused(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, OneOddReply({"entities": []}))
+    rerun = FakeVlm()
+    _extract(dirs, rerun)
+    assert rerun.calls == []
+
+
+def test_a_run_without_images_keeps_the_reusable_ones(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    (dirs[0] / "metadata.jsonl").unlink()
+    _extract(dirs, FakeVlm(model="NEW"))
+    _manifest(tmp_path)
+    back = FakeVlm()
+    _extract(dirs, back)
+    assert back.calls == []
+
+
+def test_the_start_over_advice_does_not_overstate_the_cost(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    _interrupt(dirs, "c", model="NEW")
+    with pytest.raises(RuntimeError) as err:
+        _extract(dirs, FakeVlm())
+    assert "every image" not in str(err.value) and "entities.reuse.jsonl" in str(err.value)
+    _progress(dirs[0]).rename(tmp_path / "moved.jsonl")
+    again = FakeVlm()
+    _extract(dirs, again)
+    assert again.calls == []
 
 
 # --- saved results are reused only with the settings that made them ---

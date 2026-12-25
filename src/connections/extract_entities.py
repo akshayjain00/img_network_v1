@@ -86,8 +86,8 @@ _OPENAI_PROMPT = (
 def with_settings(describe: Callable[[], dict[str, Any]]) -> Callable[[_Fn], _Fn]:
     """Declare what determines a backend's output, as a JSON-ready dict.
 
-    :func:`extract_corpus` saves it with each interrupted run and refuses to
-    resume when it differs.
+    :func:`extract_corpus` saves it with its results. It refuses to resume an
+    interrupted run, or to reuse a finished one, when it differs.
     """
 
     def mark(fn: _Fn) -> _Fn:
@@ -239,7 +239,8 @@ def build_entity_record(
 def _load_progress(path: Path) -> tuple[Any, dict[str, dict[str, Any]], str | None]:
     """Read a partial file: (settings, saved images by id, finished-run digest).
 
-    Skips any line an interruption left half-written. Settings are ``None`` in a
+    Skips any line an interruption left half-written, and any image whose backend gave
+    no usable answer, so that it is asked again. Settings are ``None`` in a
     file from before they were recorded.
     """
     settings: Any = None
@@ -253,7 +254,7 @@ def _load_progress(path: Path) -> tuple[Any, dict[str, dict[str, Any]], str | No
                     settings = row["settings"]
                 elif "finished" in row:
                     finished = row["finished"]
-                else:
+                elif not row.get("no_answer"):
                     saved[row["image_id"]] = {
                         "image_id": row["image_id"],
                         "entities": row["entities"],
@@ -304,8 +305,9 @@ def _check_same_settings(path: Path, n_saved: int, saved: Any, now: dict[str, An
         f"  saved with: {was}\n"
         f"  this run:   {json.dumps(now)} (null = the backend declares no settings)\n"
         "To finish that run, go back to the settings it was saved with. To start over with "
-        "this run's settings, move or rename the file first; every image is then extracted "
-        "(and paid for) again."
+        "this run's settings, move or rename the file first; its images are then extracted "
+        f"(and paid for) again, except any that {_REUSE_FILENAME} already holds for this "
+        "run's settings."
     )
 
 
@@ -339,7 +341,9 @@ def extract_corpus(
     ``entities.jsonl`` is replaced only once every image is done. The finished
     images then also go to ``entities.reuse.jsonl``: a later run with exactly the same
     settings takes them from there and only pays for images it lacks. A finished run
-    with other settings replaces that file; delete it to force a fresh extraction.
+    with other settings replaces that file. To force a fresh extraction, delete it and
+    ``entities.partial.jsonl``. An image whose backend gave no usable answer is written
+    with what there is, counted in a warning, and asked again by the next run.
     Saved images that are not in the manifest when an interrupted run finishes move to
     ``entities.set-aside-<n>.jsonl``, which is never read back.
 
@@ -365,6 +369,7 @@ def extract_corpus(
     reuse_settings, reusable, _ = _load_progress(reuse_path)
     if not _same_settings(reuse_settings, settings):
         reusable = {}
+    unanswered = 0
     # Rewrite first, so new lines never follow a half-written one.
     atomic_write_jsonl(progress_path, [{"settings": settings}, *saved.values()])
     with progress_path.open("a", encoding="utf-8") as progress:
@@ -373,11 +378,17 @@ def extract_corpus(
             done = saved.get(image_id) or reusable.get(image_id)
             if done is None:
                 image_path = input_dir / row["relative_path"]
+                vlm_raw: Any = vlm_fn(image_path)
+                ocr_raw: Any = ocr_fn(image_path)
                 done = {
                     "image_id": image_id,
-                    "entities": parse_vlm_response(vlm_fn(image_path)),
-                    "ocr": parse_ocr_response(ocr_fn(image_path), conf_floor=float("-inf")),
+                    "entities": parse_vlm_response(vlm_raw),
+                    "ocr": parse_ocr_response(ocr_raw, conf_floor=float("-inf")),
                 }
+                answered = isinstance(vlm_raw, dict) and isinstance(vlm_raw.get("entities"), list)
+                if not (answered and isinstance(ocr_raw, list)):
+                    done["no_answer"] = True  # _load_progress drops it
+                    unanswered += 1
                 progress.write(json.dumps(done) + "\n")
                 progress.flush()
                 os.fsync(progress.fileno())
@@ -388,10 +399,15 @@ def extract_corpus(
         progress.write(json.dumps({"finished": _digest(final)}) + "\n")
     atomic_write_jsonl(data_dir / _ENTITIES_FILENAME, final)
     final_ids = {r["image_id"] for r in records}
-    if all(settings.values()):
+    if records and all(settings.values()):
         reusable.update((i, row) for i, row in saved.items() if i in final_ids)
         atomic_write_jsonl(reuse_path, [{"settings": settings}, *reusable.values()])
     _retire_progress(progress_path, set(saved), final_ids)
+    if unanswered:
+        warnings.warn(
+            f"{unanswered} image(s) got no usable answer from a backend; run again to retry them",
+            stacklevel=2,
+        )
     return records
 
 
