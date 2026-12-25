@@ -395,17 +395,121 @@ def test_resume_survives_a_half_written_last_line(tmp_path: Path, cut: int):
 def test_interrupted_rerun_leaves_previous_results_untouched(tmp_path: Path):
     dirs = _manifest(tmp_path)
     before = _extract(dirs, FakeVlm())
-    _interrupt(dirs, "c")
+    _interrupt(dirs, "c", model="NEW")
     assert _written(dirs[0]) == before
 
 
-def test_rerun_after_a_finished_run_extracts_afresh(tmp_path: Path):
-    # As before: a finished run is not a cache, so a new backend or prompt takes effect.
+def test_rerun_after_a_finished_run_reuses_it(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    first = _extract(dirs, FakeVlm())
+    rerun = FakeVlm()
+    assert _extract(dirs, rerun) == first
+    assert rerun.calls == []
+    assert _written(dirs[0]) == first
+
+
+def test_rerun_with_other_settings_extracts_afresh(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    rerun = FakeVlm(model="NEW")
+    records = _extract(dirs, rerun)
+    assert rerun.calls == IDS
+    assert [r["entities"][0] for r in records] == [f"NEW:{i}" for i in IDS]
+
+
+def test_rerun_with_other_ocr_settings_extracts_afresh(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+
+    @extract_entities.with_settings(lambda: {"backend": "other"})
+    def other_ocr(path: Path) -> list[dict]:
+        return []
+
+    rerun = FakeVlm()
+    extract_corpus(*dirs, vlm_fn=rerun, ocr_fn=other_ocr)
+    assert rerun.calls == IDS
+
+
+def test_undeclared_settings_are_never_reused(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    calls: list[str] = []
+
+    def bare(path: Path) -> dict:
+        calls.append(path.stem)
+        return {"entities": [path.stem]}
+
+    _extract(dirs, bare)
+    _extract(dirs, bare)
+    assert calls == IDS * 2
+
+
+def test_undeclared_run_keeps_the_reusable_images_of_an_earlier_one(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    _extract(dirs, lambda path: {"entities": [path.stem]})
+    rerun = FakeVlm()
+    _extract(dirs, rerun)
+    assert rerun.calls == []
+
+
+def test_kill_between_final_write_and_reuse_file_loses_nothing(tmp_path: Path, monkeypatch):
+    dirs = _manifest(tmp_path)
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst).name == "entities.reuse.jsonl":
+            raise KeyboardInterrupt
+        real_replace(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", replace)
+        with pytest.raises(KeyboardInterrupt):
+            _extract(dirs, FakeVlm())
+    assert len(_written(dirs[0])) == 4
+    later = FakeVlm()
+    assert _extract(dirs, later) == _uninterrupted(tmp_path)
+    assert later.calls == []
+
+
+def test_finished_run_only_pays_for_new_images(tmp_path: Path):
+    dirs = _manifest(tmp_path, ["a", "b"])
+    _extract(dirs, FakeVlm())
+    _manifest(tmp_path)
+    rerun = FakeVlm()
+    assert _extract(dirs, rerun) == _uninterrupted(tmp_path)
+    assert rerun.calls == ["c", "d"]
+
+
+def test_image_that_leaves_and_returns_is_not_paid_for_again(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    _manifest(tmp_path, ["a"])
+    assert [r["image_id"] for r in _extract(dirs, FakeVlm())] == ["a"]
+    _manifest(tmp_path)
+    back = FakeVlm()
+    assert _extract(dirs, back) == _uninterrupted(tmp_path)
+    assert back.calls == []
+
+
+def test_interruption_of_a_reusing_run_keeps_old_and_new_images(tmp_path: Path):
+    dirs = _manifest(tmp_path, ["a", "b"])
+    _extract(dirs, FakeVlm())
+    _manifest(tmp_path)
+    stopped = FakeVlm(stop_at="d")
+    with pytest.raises(KeyboardInterrupt):
+        _extract(dirs, stopped)
+    assert stopped.calls == ["c"]  # a and b come from the finished run
+    resumed = FakeVlm()
+    assert _extract(dirs, resumed) == _uninterrupted(tmp_path)
+    assert resumed.calls == ["d"]
+
+
+def test_reuse_of_a_finished_run_applies_the_current_conf_floor(tmp_path: Path):
     dirs = _manifest(tmp_path)
     _extract(dirs, FakeVlm())
     rerun = FakeVlm()
-    _extract(dirs, rerun)
-    assert rerun.calls == IDS
+    assert _extract(dirs, rerun, conf_floor=0.2) == _uninterrupted(tmp_path, conf_floor=0.2)
+    assert rerun.calls == []
 
 
 def test_resume_applies_the_current_conf_floor_to_saved_images(tmp_path: Path):
@@ -503,13 +607,13 @@ def test_rows_unused_by_a_finished_run_are_set_aside_not_reused(tmp_path: Path):
     _manifest(tmp_path)
     later = FakeVlm()
     _extract(dirs, later)
-    assert later.calls == IDS
+    assert later.calls == ["b", "c", "d"]  # a finished; the set-aside rows are not read back
 
     # A second set-aside does not overwrite the first.
-    _interrupt(dirs, "d")
+    _interrupt(dirs, "d", model="NEW")
     _manifest(tmp_path, ["a"])
     with pytest.warns(UserWarning, match="set-aside-2"):
-        _extract(dirs, FakeVlm())
+        _extract(dirs, FakeVlm(model="NEW"))
     assert (dirs[0] / "entities.set-aside-1.jsonl").read_text(encoding="utf-8") == aside
 
 
@@ -526,7 +630,7 @@ def test_kill_after_final_write_does_not_revive_the_finished_run(
     assert len(_written(dirs[0])) == 4
     later = FakeVlm(model=model)
     records = _extract(dirs, later)
-    assert later.calls == IDS
+    assert later.calls == ([] if model == "OLD" else IDS)
     assert [r["entities"][0] for r in records] == [f"{model}:{i}" for i in IDS]
 
 

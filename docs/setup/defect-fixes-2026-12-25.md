@@ -104,6 +104,10 @@ machine, so the Python download was not tested here.
 
 ## Open decisions
 
+**Both answered by the owner, 2026-12-25.** 1: no, `run` stays as it is. 2: yes, reuse when the
+backend, model, prompt and options match; built as `entities.reuse.jsonl` (see the README).
+The questions as asked:
+
 1. **Should `main.py run` also save progress part-way?** It still saves only when its extraction stage
    ends. That stage is local, so an interruption costs time rather than money, and the report was
    about paid work. Changing it means saving partial CLIP and YOLO results.

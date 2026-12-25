@@ -46,6 +46,7 @@ _Fn = TypeVar("_Fn", bound=Callable[..., Any])
 _METADATA_FILENAME = "metadata.jsonl"
 _ENTITIES_FILENAME = "entities.jsonl"
 _PROGRESS_FILENAME = "entities.partial.jsonl"  # finished images of an unfinished run
+_REUSE_FILENAME = "entities.reuse.jsonl"  # images of finished runs, reused while settings match
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Real backend constants. Everything here that a backend uses changes its output, so
@@ -287,9 +288,14 @@ def _retire_progress(path: Path, saved_ids: set[str], final_ids: set[str]) -> No
     )
 
 
+def _same_settings(saved: Any, now: dict[str, Any]) -> bool:
+    """True only if ``saved`` and ``now`` are both fully known and equal."""
+    return bool(saved == now and all(now.values()))
+
+
 def _check_same_settings(path: Path, n_saved: int, saved: Any, now: dict[str, Any]) -> None:
     """Stop unless ``saved`` and ``now`` are both fully known and equal."""
-    if saved == now and all(now.values()):
+    if _same_settings(saved, now):
         return
     was = json.dumps(saved) if saved else "not recorded (file from an older version)"
     raise RuntimeError(
@@ -330,8 +336,11 @@ def extract_corpus(
     backend call and changes nothing. OCR is saved before ``conf_floor`` is
     applied, so the current floor always holds.
 
-    ``entities.jsonl`` is replaced only once every image is done, and a run after
-    that extracts afresh. Saved images that are not in the manifest by then move to
+    ``entities.jsonl`` is replaced only once every image is done. The finished
+    images then also go to ``entities.reuse.jsonl``: a later run with exactly the same
+    settings takes them from there and only pays for images it lacks. A finished run
+    with other settings replaces that file; delete it to force a fresh extraction.
+    Saved images that are not in the manifest when an interrupted run finishes move to
     ``entities.set-aside-<n>.jsonl``, which is never read back.
 
     The backends are injected so tests drive this with canned fixtures; the real
@@ -345,17 +354,23 @@ def extract_corpus(
     saved_settings, saved, finished = _load_progress(progress_path)
     if finished is not None:
         final = read_jsonl(data_dir / _ENTITIES_FILENAME)
-        if finished == _digest(final):  # stopped after the final write, before clean-up
+        # Stopped after the final write, before clean-up: with the same settings the
+        # images are still good, so they are kept and simply finish again below.
+        if finished == _digest(final) and not _same_settings(saved_settings, settings):
             _retire_progress(progress_path, set(saved), {r["image_id"] for r in final})
             saved = {}
     if saved:
         _check_same_settings(progress_path, len(saved), saved_settings, settings)
+    reuse_path = data_dir / _REUSE_FILENAME
+    reuse_settings, reusable, _ = _load_progress(reuse_path)
+    if not _same_settings(reuse_settings, settings):
+        reusable = {}
     # Rewrite first, so new lines never follow a half-written one.
     atomic_write_jsonl(progress_path, [{"settings": settings}, *saved.values()])
     with progress_path.open("a", encoding="utf-8") as progress:
         for row in read_jsonl(data_dir / _METADATA_FILENAME):
             image_id = row["image_id"]
-            done = saved.get(image_id)
+            done = saved.get(image_id) or reusable.get(image_id)
             if done is None:
                 image_path = input_dir / row["relative_path"]
                 done = {
@@ -372,7 +387,11 @@ def extract_corpus(
         # Lets the next run tell "finished" from "interrupted" if this one stops below.
         progress.write(json.dumps({"finished": _digest(final)}) + "\n")
     atomic_write_jsonl(data_dir / _ENTITIES_FILENAME, final)
-    _retire_progress(progress_path, set(saved), {r["image_id"] for r in records})
+    final_ids = {r["image_id"] for r in records}
+    if all(settings.values()):
+        reusable.update((i, row) for i, row in saved.items() if i in final_ids)
+        atomic_write_jsonl(reuse_path, [{"settings": settings}, *reusable.values()])
+    _retire_progress(progress_path, set(saved), final_ids)
     return records
 
 

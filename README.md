@@ -131,6 +131,10 @@ Edit `config.yaml` for model names and thresholds:
   backend, model, prompt hash and options that made them. The next extraction reuses them only if
   all of those are unchanged. Otherwise it stops, changes nothing, and names both settings: go back
   to the saved settings to finish that run, or move the file away to start over (and pay again).
+- `data/entities.reuse.jsonl` holds the images of finished extractions with the settings that made
+  them. A later extraction with the same settings reuses them and pays only for new or changed
+  photos. Changed settings mean every image is extracted again, and the file is then replaced.
+  Delete it to force a fresh extraction.
 - `data/entities.set-aside-<n>.jsonl` holds saved images that had left `metadata.jsonl` when a run
   finished. It is kept because it was paid for, and never read back.
 - Run one extraction at a time per data folder.
