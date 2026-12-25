@@ -119,9 +119,9 @@ In step 20, add: "Each re-run still reads every photo once to check for changes,
 
 ### L5 — LOW — Step 13: an apostrophe in the path breaks single-quoted YAML
 
-**What happens.** A path such as `D:/Akshay's Photos` ends the single-quoted string early, so the config fails to load.
+**What happens.** A path such as `D:/Sam's Photos` ends the single-quoted string early, so the config fails to load.
 
-**Corrected text.** Add: "If the path contains an apostrophe, type it twice: `'D:/Akshay''s Photos'`."
+**Corrected text.** Add: "If the path contains an apostrophe, type it twice: `'D:/Sam''s Photos'`."
 
 ### L6 — LOW — Steps 14 and 19: a mistyped `input_folder` creates an empty folder
 

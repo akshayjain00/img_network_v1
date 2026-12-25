@@ -148,7 +148,7 @@ How the code treats your files (from `src/state.py` and `config.yaml`):
       viz_folder: 'data/trial/viz'
     ```
     - Use **single quotes and forward slashes**. Inside double quotes, YAML reads `\U` in `"C:\Users"` as an escape code, and loading the config fails.
-    - If the path contains an apostrophe, type it twice: `'D:/Akshay''s Photos'`.
+    - If the path contains an apostrophe, type it twice: `'D:/Sam''s Photos'`.
 
 16. **Check the trial config.** If the path is wrong, this check fails, and so does `run`: it stops with `Input folder not found: ...` and creates nothing at that path. The same happens if the drive holding the photos is not connected; earlier results are kept.
     ```powershell
