@@ -22,7 +22,7 @@ yolov8n.pt
 # Local image corpus
 input_images/
 # Personal config (points at a private photo folder) — never commit
-config.local.yaml
+config.local*.yaml
 
 # OS/editor
 .DS_Store
