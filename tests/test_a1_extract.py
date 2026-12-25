@@ -6,9 +6,18 @@ cloud-VLM/OCR backends are never exercised here.
 
 from __future__ import annotations
 
+import io
 import json
+import subprocess
+import sys
+import types
+import urllib.request
 from pathlib import Path
 
+import pytest
+from PIL import Image
+
+from src.connections import extract_entities
 from src.connections.extract_entities import (
     build_entity_record,
     extract_corpus,
@@ -175,3 +184,234 @@ def test_extract_corpus_enumerates_via_manifest_and_writes_jsonl(tmp_path: Path)
         "img_e7323f3e77b8b119_54018465",
         "img_031b1d6396c63456_a49e701e",
     ]
+
+
+# --- key files: found from any working directory (fakes only, no real API call) ---
+
+
+def _photo(tmp_path: Path) -> Path:
+    path = tmp_path / "photo.png"
+    Image.new("RGB", (8, 8)).save(path)
+    return path
+
+
+def _openai_key_used(monkeypatch, photo: Path) -> str:
+    """Run openai_vlm against a fake ``openai`` module; return the key it was given."""
+    used: list[str] = []
+
+    class FakeOpenAI:
+        def __init__(self, api_key: str):
+            used.append(api_key)
+            message = types.SimpleNamespace(content='{"entities": ["mug"]}')
+            response = types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
+            self.chat = types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=lambda **_kw: response)
+            )
+
+    fake = types.ModuleType("openai")
+    fake.OpenAI = FakeOpenAI  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "openai", fake)
+    assert extract_entities.openai_vlm(photo) == {"entities": ["mug"]}
+    return used[0]
+
+
+def _gemini_key_used(monkeypatch, photo: Path) -> str:
+    """Run gemini_vlm against a fake ``urlopen``; return the key header it sent."""
+    used: list[str] = []
+
+    def fake_urlopen(req, timeout):
+        used.append(req.get_header("X-goog-api-key"))
+        text = json.dumps({"entities": ["mug"]})
+        payload = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert extract_entities.gemini_vlm(photo) == {"entities": ["mug"]}
+    return used[0]
+
+
+KEY_BACKENDS = [(".openai_key", _openai_key_used), (".gemini_key", _gemini_key_used)]
+
+
+@pytest.fixture
+def repo_and_cwd(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """A stand-in repo root, and a different current working directory."""
+    repo, cwd = tmp_path / "repo", tmp_path / "elsewhere"
+    repo.mkdir()
+    cwd.mkdir()
+    monkeypatch.setattr(extract_entities, "_REPO_ROOT", repo, raising=False)
+    monkeypatch.chdir(cwd)
+    return repo, cwd
+
+
+@pytest.mark.parametrize("name, key_used", KEY_BACKENDS)
+def test_key_in_repo_is_found_from_another_directory(
+    name, key_used, repo_and_cwd, tmp_path, monkeypatch
+):
+    repo, _cwd = repo_and_cwd
+    (repo / name).write_text("repo-key\n", encoding="utf-8")
+    assert key_used(monkeypatch, _photo(tmp_path)) == "repo-key"
+
+
+@pytest.mark.parametrize("name, key_used", KEY_BACKENDS)
+def test_repo_key_wins_over_working_directory_key(
+    name, key_used, repo_and_cwd, tmp_path, monkeypatch
+):
+    repo, cwd = repo_and_cwd
+    (repo / name).write_text("repo-key", encoding="utf-8")
+    (cwd / name).write_text("cwd-key", encoding="utf-8")
+    assert key_used(monkeypatch, _photo(tmp_path)) == "repo-key"
+
+
+@pytest.mark.parametrize("name, key_used", KEY_BACKENDS)
+def test_key_only_in_working_directory_still_works(
+    name, key_used, repo_and_cwd, tmp_path, monkeypatch
+):
+    _repo, cwd = repo_and_cwd
+    (cwd / name).write_text("cwd-key", encoding="utf-8")
+    assert key_used(monkeypatch, _photo(tmp_path)) == "cwd-key"
+
+
+def test_missing_key_error_names_the_repo_path(repo_and_cwd, tmp_path, monkeypatch):
+    repo, _cwd = repo_and_cwd
+    with pytest.raises(FileNotFoundError) as err:
+        _openai_key_used(monkeypatch, _photo(tmp_path))
+    assert str(repo / ".openai_key") in str(err.value)
+
+
+# --- extract_corpus: an interrupted run keeps its finished images ---
+
+IDS = ["a", "b", "c", "d"]
+
+
+def _manifest(tmp_path: Path, ids: list[str] = IDS) -> tuple[Path, Path]:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(exist_ok=True)
+    rows = [json.dumps({"image_id": i, "relative_path": f"{i}.jpg"}) for i in ids]
+    (data_dir / "metadata.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return data_dir, tmp_path / "input_images"
+
+
+class FakeVlm:
+    """Counts calls; raises KeyboardInterrupt (Ctrl-C) on reaching ``stop_at``."""
+
+    def __init__(self, stop_at: str | None = None):
+        self.stop_at = stop_at
+        self.calls: list[str] = []
+
+    def __call__(self, path: Path) -> dict:
+        if path.stem == self.stop_at:
+            raise KeyboardInterrupt
+        self.calls.append(path.stem)
+        return {"entities": [f"thing-{path.stem}"]}
+
+
+def _fake_ocr(path: Path) -> list[dict]:
+    return [
+        {"text": f"SIGN {path.stem}", "conf": 0.9, "bbox": [0, 0, 1, 1]},
+        {"text": f"faint {path.stem}", "conf": 0.3, "bbox": [0, 0, 1, 1]},
+    ]
+
+
+def _extract(dirs: tuple[Path, Path], vlm, **kw):
+    return extract_corpus(*dirs, vlm_fn=vlm, ocr_fn=_fake_ocr, **kw)
+
+
+def _interrupt(dirs: tuple[Path, Path], stop_at: str) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _extract(dirs, FakeVlm(stop_at=stop_at))
+
+
+def _uninterrupted(tmp_path: Path, **kw):
+    other = tmp_path / "uninterrupted"
+    other.mkdir()
+    return _extract(_manifest(other), FakeVlm(), **kw)
+
+
+def _written(data_dir: Path) -> list[dict]:
+    lines = (data_dir / "entities.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def test_resume_after_interruption_only_calls_unfinished_images(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "c")
+    resumed = FakeVlm()
+    records = _extract(dirs, resumed)
+    assert resumed.calls == ["c", "d"]
+    assert records == _uninterrupted(tmp_path)
+    assert _written(dirs[0]) == records
+
+
+def test_repeated_interruptions_keep_all_finished_images(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "b")
+    _interrupt(dirs, "d")
+    resumed = FakeVlm()
+    assert _extract(dirs, resumed) == _uninterrupted(tmp_path)
+    assert resumed.calls == ["d"]
+
+
+def test_hard_kill_keeps_finished_images(tmp_path: Path):
+    # os._exit skips every cleanup and buffer flush, like a killed process.
+    dirs = _manifest(tmp_path)
+    script = (
+        "import os, sys; from pathlib import Path\n"
+        "from src.connections.extract_entities import extract_corpus\n"
+        "vlm = lambda p: os._exit(9) if p.stem == 'c' else {'entities': ['thing-' + p.stem]}\n"
+        "extract_corpus(Path(sys.argv[1]), Path(sys.argv[2]), vlm_fn=vlm, ocr_fn=lambda p: [])\n"
+    )
+    repo = Path(__file__).resolve().parents[1]
+    killed = subprocess.run([sys.executable, "-c", script, *map(str, dirs)], cwd=repo)
+    assert killed.returncode == 9
+    resumed = FakeVlm()
+    _extract(dirs, resumed)
+    assert resumed.calls == ["c", "d"]
+
+
+@pytest.mark.parametrize("cut", [1, 20])  # only the newline lost / half a record lost
+def test_resume_survives_a_half_written_last_line(tmp_path: Path, cut: int):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "c")
+    progress = dirs[0] / "entities.partial.jsonl"
+    progress.write_bytes(progress.read_bytes()[:-cut])
+    # Interrupt again first: a new record must not be glued onto the broken line.
+    _interrupt(dirs, "d")
+    resumed = FakeVlm()
+    assert _extract(dirs, resumed) == _uninterrupted(tmp_path)
+    assert resumed.calls == ["d"]
+
+
+def test_interrupted_rerun_leaves_previous_results_untouched(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    before = _extract(dirs, FakeVlm())
+    _interrupt(dirs, "c")
+    assert _written(dirs[0]) == before
+
+
+def test_rerun_after_a_finished_run_extracts_afresh(tmp_path: Path):
+    # As before: a finished run is not a cache, so a new backend or prompt takes effect.
+    dirs = _manifest(tmp_path)
+    _extract(dirs, FakeVlm())
+    rerun = FakeVlm()
+    _extract(dirs, rerun)
+    assert rerun.calls == IDS
+
+
+def test_resume_applies_the_current_conf_floor_to_saved_images(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "c")  # saved while running at the default floor (0.5)
+    records = _extract(dirs, FakeVlm(), conf_floor=0.2)
+    assert records == _uninterrupted(tmp_path, conf_floor=0.2)
+    assert "faint a" in records[0]["entities"]
+
+
+def test_saved_image_missing_from_manifest_is_not_lost(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "c")
+    _manifest(tmp_path, ["a"])  # the manifest temporarily lacks b
+    assert [r["image_id"] for r in _extract(dirs, FakeVlm())] == ["a"]
+    _manifest(tmp_path)
+    resumed = FakeVlm()
+    _extract(dirs, resumed)
+    assert "b" not in resumed.calls

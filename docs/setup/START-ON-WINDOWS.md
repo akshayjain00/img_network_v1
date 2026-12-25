@@ -15,7 +15,7 @@ Status:            draft (verified on macOS, not run on Windows; blind-checked, 
 
 ## What you need, and what you don't
 
-- **No API key.** The pipeline in `main.py` (run, search, validate, status, connections, rating, verdict) never reads `.gemini_key` or `.openai_key`. Only two things read them. The A1 probe `scripts/a1_feasibility_probe.py` reads `.openai_key`. The Gemini backend in `src/connections/extract_entities.py` reads `.gemini_key`, and no command uses that backend. The probe also needs `ocrmac`, which works on macOS only, so **the A1 probe does not run on Windows as written**.
+- **No API key.** The pipeline in `main.py` (run, search, validate, status, connections, rating, verdict) never reads `.gemini_key` or `.openai_key`. Only two things read them. The A1 probe `scripts/a1_feasibility_probe.py` reads `.openai_key`. The Gemini backend in `src/connections/extract_entities.py` reads `.gemini_key`, and no command uses that backend. Both look in the repo folder first, whichever folder you run from, then in the current folder. The probe also needs `ocrmac`, which works on macOS only, so **the A1 probe does not run on Windows as written**.
 - **No GPU.** The code picks a device in this order: NVIDIA GPU (`cuda`), Apple GPU (`mps`), then `cpu`. The standard Windows build of PyTorch installed here is CPU-only, so expect `cpu` even on a laptop with an NVIDIA card.
 - **Time on CPU.** On this Mac (Apple M4 Pro, CPU forced, 12 cores), 100 synthetic 12-megapixel JPEGs of about 5 MB each took **25 seconds** end to end. That figure is measured. A typical laptop CPU is maybe 3 to 6 times slower, so **estimate 1 to 3 minutes per 100 photos**. That figure is an estimate, not a measurement.
 - **Memory.** It depends on how many photos one run covers, and step 21 checks it before the full run. See "Library size limit" below.
@@ -150,7 +150,7 @@ How the code treats your files (from `src/state.py` and `config.yaml`):
     - Use **single quotes and forward slashes**. Inside double quotes, YAML reads `\U` in `"C:\Users"` as an escape code, and loading the config fails.
     - If the path contains an apostrophe, type it twice: `'D:/Akshay''s Photos'`.
 
-16. **Check the trial config.** Never skip this check: if the path is wrong, `run` creates an empty folder at that path instead of failing.
+16. **Check the trial config.** If the path is wrong, this check fails, and so does `run`: it stops with `Input folder not found: ...` and creates nothing at that path. The same happens if the drive holding the photos is not connected; earlier results are kept.
     ```powershell
     uv run python scripts/doctor.py --config config.local-trial.yaml
     ```
@@ -228,7 +228,7 @@ The graph step compares every photo with every other photo in one run, so its me
     ```
     You should see: the same JSON as step 17, with that config's count.
     - Re-runs process only new or changed photos. But each re-run still reads every photo once to check for changes, so expect minutes even when nothing is new.
-    - **Progress is saved only when the extraction stage finishes.** If you interrupt it partway, the next run starts that stage over.
+    - **For `run`, progress is saved only when the extraction stage finishes.** If you interrupt it partway, the next run starts that stage over. This stage runs on your laptop, so an interruption costs time, not money. (The A1 probe's paid extraction is different: it saves each photo as it finishes, in `entities.partial.jsonl` in the data folder, and resumes from there.)
 
 23. **View and search:**
     ```powershell
@@ -251,7 +251,7 @@ All outputs go inside `C:\dev\img_network`, and all of them are git-ignored:
 
 ## Checks without make
 
-Windows has no `make`. These are the plain equivalents. All passed on the Mac fresh clone: 182 tests in the full suite, and 177 in the `make verify` subset.
+Windows has no `make`. These are the plain equivalents. All passed on the Mac fresh clone: 212 tests in the full suite, and 207 in the `make verify` subset.
 ```powershell
 uv run ruff check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests
 uv run ruff format --check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests

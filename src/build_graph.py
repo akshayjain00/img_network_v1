@@ -8,7 +8,14 @@ from typing import Any
 import networkx as nx
 import numpy as np
 
-from src.io_utils import atomic_write_json, ensure_dirs, load_json, load_numpy, read_jsonl
+from src.io_utils import (
+    atomic_write_json,
+    ensure_dirs,
+    link_from,
+    load_json,
+    load_numpy,
+    read_jsonl,
+)
 from src.schemas import SCHEMA_VERSION
 from src.state import load_state
 
@@ -137,7 +144,7 @@ def build_graph(config: dict, project_root: Path) -> nx.Graph:
             label=filename,
             filename=filename,
             relative_path=relative_path,
-            thumbnail_path=f"../{config['paths']['input_folder']}/{relative_path}",
+            thumbnail_path=link_from(paths["viz_dir"], paths["input_dir"] / relative_path),
             schema_version=SCHEMA_VERSION,
         )
 

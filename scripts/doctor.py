@@ -202,10 +202,10 @@ def check_input_folder(
     return results
 
 
-def check_keys(cwd: Path) -> list[Check]:
+def check_keys(*folders: Path) -> list[Check]:
     results: list[Check] = []
     for name in KEY_FILES:
-        present = (cwd / name).is_file()
+        present = any((folder / name).is_file() for folder in folders)
         detail = "present" if present else "absent - fine, main.py never reads key files"
         results.append(("INFO", f"key {name}", detail))
     return results
@@ -230,7 +230,7 @@ def run_checks(config_path: Path, cwd: Path) -> list[Check]:
     else:
         checks.append(("PASS", "config", str(config_path)))
         checks += check_input_folder(config)
-    checks += check_keys(cwd)
+    checks += check_keys(REPO, cwd)  # same places as extract_entities._read_key
     return checks
 
 

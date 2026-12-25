@@ -3,6 +3,8 @@
 - os.statvfs does not exist on Windows, so the disk-space check crashed extraction.
 - Previews were looked up under <repo>/input_images even when config points the
   input folder elsewhere (e.g. an existing photo library on another drive).
+- The fallback link to the original photo had the same assumption, and no relative
+  link exists between two Windows drives.
 
 Guard (passes today, kept so it stays true): pyvis writes HTML with the locale
 encoding (cp1252 on Windows) but JSON-escapes node text, so non-Latin filenames
@@ -16,11 +18,13 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote, urljoin, urlparse
 
 import pytest
 from PIL import Image
 
+from src.build_graph import build_graph, export_graph_json
 from src.io_utils import check_free_disk_gb
 from src.visualize import render_pyvis
 
@@ -128,3 +132,72 @@ def test_pipeline_log_is_utf8(tmp_path):
         for h in logger.handlers:
             h.close()
         logger.handlers[:] = saved
+
+
+def _node_links(html_path: Path) -> dict[str, str]:
+    """The image node's links as written into the page."""
+    html = html_path.read_text(encoding="utf-8")
+    nodes = html.split("nodes = new vis.DataSet(", 1)[1]
+    node = json.JSONDecoder().raw_decode(nodes)[0][0]
+    tooltip = node["title"].split("src='", 1)[1].split("'", 1)[0]
+    return {"image": node["image"], "brokenImage": node["brokenImage"], "tooltip": tooltip}
+
+
+def _browser_target(html_path: Path, link: str) -> Path:
+    """The file a browser would open for ``link`` on that page."""
+    return Path(unquote(urlparse(urljoin(html_path.as_uri(), link)).path))
+
+
+@pytest.mark.parametrize("viz_folder", ["viz", "data/trial/viz"])
+@pytest.mark.parametrize("input_folder", ["OUTSIDE", "input_images"])
+def test_fallback_links_open_the_original_photo(tmp_path, input_folder, viz_folder):
+    project = tmp_path / "project"
+    library = tmp_path / "It's #1 Photos" if input_folder == "OUTSIDE" else project / input_folder
+    photo = library / "2024" / "a b.jpg"
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(b"not an image")  # preview generation fails, so the fallback is used
+
+    config = {
+        "paths": {
+            "input_folder": str(library) if input_folder == "OUTSIDE" else input_folder,
+            "data_folder": "data",
+            "viz_folder": viz_folder,
+        },
+        "graph": {"similarity_top_k": 5, "similarity_threshold": 0.3, "cooccur_threshold": 3},
+    }
+    data = project / "data"
+    data.mkdir(parents=True)
+    row = {"image_id": "img_1", "relative_path": "2024/a b.jpg", "filename": "a b.jpg"}
+    (data / "metadata.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    record = {"relative_path": row["relative_path"], "status": "complete", "deleted": False}
+    (data / "processed.json").write_text(json.dumps({"images": {"img_1": record}}))
+
+    export_graph_json(build_graph(config, project), data / "graph_data.json")
+    out = project / viz_folder / "index.html"
+    render_pyvis(data / "graph_data.json", out, input_dir=library)
+
+    links = _node_links(out)
+    assert {name: _browser_target(out, link) for name, link in links.items()} == {
+        "image": photo,
+        "brokenImage": photo,
+        "tooltip": photo,
+    }
+    if (input_folder, viz_folder) == ("input_images", "viz"):
+        assert links["image"] == "../input_images/2024/a%20b.jpg"  # unchanged default
+
+
+@pytest.mark.parametrize(
+    "photo, expected",
+    [
+        ("D:/My Photos/a.jpg", "file:///D:/My Photos/a.jpg"),
+        ("//nas/photos/a.jpg", "file://nas/photos/a.jpg"),
+    ],
+)
+def test_photo_on_another_drive_gets_a_file_link(monkeypatch, photo, expected):
+    from src.io_utils import link_from
+
+    def relpath(_path, _start):  # what ntpath.relpath does across drives
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    assert link_from(PureWindowsPath("C:/repo/viz"), PureWindowsPath(photo)) == expected

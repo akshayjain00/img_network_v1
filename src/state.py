@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from src.io_utils import atomic_write_json, load_json, now_utc_iso
+from src.io_utils import atomic_write_json, load_json, now_utc_iso, require_input_dir
 from src.schemas import DiffResult, ImageFile, SCHEMA_VERSION
 
 
@@ -43,6 +43,8 @@ def compute_image_hash(path: Path) -> str:
 
 
 def scan_images(input_dir: Path, formats: list[str]) -> list[ImageFile]:
+    # A missing folder must not read as "every photo was deleted".
+    require_input_dir(input_dir)
     normalized_formats = {ext.lower() for ext in formats}
     files: list[ImageFile] = []
 

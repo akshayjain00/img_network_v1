@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from src.io_utils import load_json
+from src.io_utils import link_from, load_json
 
 NODE_COLORS = {
     "image": "#2563eb",
@@ -75,7 +75,7 @@ def _prepare_preview_map(
             preview_map[image_id] = _to_web_path(f"previews/{preview_file}")
         except Exception:
             # Fall back to source image if thumbnail generation fails.
-            preview_map[image_id] = _to_web_path(f"../input_images/{relative_path}")
+            preview_map[image_id] = _to_web_path(link_from(out_html.parent, src_path))
 
     return preview_map
 

@@ -27,6 +27,8 @@ Design:
 from __future__ import annotations
 
 import base64
+import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -38,6 +40,8 @@ OcrFn = Callable[[Path], list[dict[str, Any]]]
 
 _METADATA_FILENAME = "metadata.jsonl"
 _ENTITIES_FILENAME = "entities.jsonl"
+_PROGRESS_FILENAME = "entities.partial.jsonl"  # finished images of an unfinished run
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Validation-only real backend constants.
 _HAIKU_MODEL = "claude-haiku-4-5-20251001"
@@ -190,6 +194,23 @@ def build_entity_record(
     return EntityRecord(image_id=image_id, entities=merged, ocr_text=ocr_spans)
 
 
+def _load_progress(path: Path) -> dict[str, dict[str, Any]]:
+    """Saved images by id, skipping any line an interruption left half-written."""
+    saved: dict[str, dict[str, Any]] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+                saved[row["image_id"]] = {
+                    "image_id": row["image_id"],
+                    "entities": row["entities"],
+                    "ocr": row["ocr"],
+                }
+            except (ValueError, KeyError, TypeError):
+                continue
+    return saved
+
+
 def extract_corpus(
     data_dir: Path,
     input_dir: Path,
@@ -209,23 +230,53 @@ def extract_corpus(
     records are written to ``data_dir / 'entities.jsonl'`` via the atomic JSONL
     writer and also returned.
 
+    Backend calls can cost money, so each image is saved to
+    ``entities.partial.jsonl`` as soon as it finishes. After an interruption, the
+    next call reuses those images (whichever backend produced them) and only runs
+    the rest; delete that file to start over. OCR is saved before ``conf_floor``
+    is applied, so the current floor always holds. ``entities.jsonl`` is replaced
+    only once every image is done, and a run after that extracts afresh.
+
     The backends are injected so tests drive this with canned fixtures; the real
     cloud/OCR backends are never called here.
     """
     data_dir = Path(data_dir)
     input_dir = Path(input_dir)
+    progress_path = data_dir / _PROGRESS_FILENAME
     records: list[EntityRecord] = []
-    for row in read_jsonl(data_dir / _METADATA_FILENAME):
-        image_path = input_dir / row["relative_path"]
-        record = build_entity_record(
-            row["image_id"],
-            vlm_fn(image_path),
-            ocr_fn(image_path),
-            conf_floor=conf_floor,
-        )
-        records.append(record)
+    saved = _load_progress(progress_path)
+    # Rewrite first, so new lines never follow a half-written one.
+    atomic_write_jsonl(progress_path, list(saved.values()))
+    with progress_path.open("a", encoding="utf-8") as progress:
+        for row in read_jsonl(data_dir / _METADATA_FILENAME):
+            image_id = row["image_id"]
+            done = saved.pop(image_id, None)
+            if done is None:
+                image_path = input_dir / row["relative_path"]
+                done = {
+                    "image_id": image_id,
+                    "entities": parse_vlm_response(vlm_fn(image_path)),
+                    "ocr": parse_ocr_response(ocr_fn(image_path), conf_floor=float("-inf")),
+                }
+                progress.write(json.dumps(done) + "\n")
+                progress.flush()
+                os.fsync(progress.fileno())
+            records.append(build_entity_record(image_id, done, done["ocr"], conf_floor=conf_floor))
     atomic_write_jsonl(data_dir / _ENTITIES_FILENAME, [dict(r) for r in records])
+    if saved:  # images not in this manifest: keep them for a manifest that has them
+        atomic_write_jsonl(progress_path, list(saved.values()))
+    else:
+        progress_path.unlink()
     return records
+
+
+def _read_key(name: str) -> str:
+    """Read a key file from the repo folder, else from the current directory."""
+    in_repo = _REPO_ROOT / name
+    path = in_repo if in_repo.is_file() else Path(name)
+    if not path.is_file():
+        raise FileNotFoundError(f"Key file not found: {in_repo}")
+    return path.read_text().strip()
 
 
 def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
@@ -240,8 +291,6 @@ def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
     environment (it lives on a separate HUMAN/OPS validation track). Do not call
     from tests or the model-free scoring path.
     """
-    import json
-
     import anthropic  # lazy: optional A1-validation dep, no hard requirement
 
     image_path = Path(image_path)
@@ -277,7 +326,7 @@ def openai_vlm(image_path: Path) -> dict[str, Any]:
     """Real OpenAI vision backend (gpt-4o-mini) — Task 8 feasibility smoke glue.
 
     Lazy-imports ``openai`` inside the function so this module imports cheaply and
-    carries no hard cloud dependency. Reads the key from ``.openai_key`` (stripped),
+    carries no hard cloud dependency. Reads the key with :func:`_read_key`,
     downscales the image to ``<= _OPENAI_MAX_PX`` on its long edge, base64-encodes
     it as PNG, and calls chat completions with the image at ``detail: "low"`` (cost
     control) in JSON response mode. Returns a ``{"entities": [...]}`` dict so the
@@ -287,12 +336,11 @@ def openai_vlm(image_path: Path) -> dict[str, Any]:
     path and never exercised by the unit tests; its real test is the Task 8 smoke.
     """
     import io
-    import json
 
     from openai import OpenAI  # lazy: optional A1-validation dep, no hard requirement
     from PIL import Image  # lazy: only the validation backend downscales images
 
-    key = Path(".openai_key").read_text().strip()
+    key = _read_key(".openai_key")
 
     with Image.open(image_path) as src:
         rgb = src.convert("RGB")
@@ -328,15 +376,14 @@ def gemini_vlm(image_path: Path) -> dict[str, Any]:
     """Real Gemini 2.5 Flash vision backend (stdlib REST) — Task 8 feasibility fallback.
 
     Uses ``urllib`` (stdlib) against the Generative Language API, so it adds no SDK
-    dependency and is immune to SDK API drift. Reads the key from ``.gemini_key``
-    (stripped), downscales to ``<= _OPENAI_MAX_PX``, sends the image inline in JSON
+    dependency and is immune to SDK API drift. Reads the key with
+    :func:`_read_key`, downscales to ``<= _OPENAI_MAX_PX``, sends the image inline in JSON
     response mode, and returns a ``{"entities": [...]}`` dict for the existing
     :func:`parse_vlm_response`. The key travels in the ``x-goog-api-key`` header
     (not the URL). Behind the injected-backend seam; never on the model-free scoring
     path; its real test is the Task 8 smoke.
     """
     import io
-    import json
     import re
     import time
     import urllib.error
@@ -344,7 +391,7 @@ def gemini_vlm(image_path: Path) -> dict[str, Any]:
 
     from PIL import Image  # lazy: only the validation backend downscales images
 
-    key = Path(".gemini_key").read_text().strip()
+    key = _read_key(".gemini_key")
 
     with Image.open(image_path) as src:
         rgb = src.convert("RGB")

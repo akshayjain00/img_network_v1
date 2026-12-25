@@ -71,6 +71,8 @@ Windows has no `make`. Each Makefile target has a plain equivalent:
 ## Quickstart
 
 Run from the repo folder. Prefix commands with `uv run`, or activate `.venv` first.
+Put photos in `input_images/` (create it), or set `paths.input_folder` in the config to an
+existing folder. A missing input folder is an error; it is never created for you.
 
 ```bash
 uv run python main.py ingest --dry-run
@@ -108,6 +110,7 @@ Edit `config.yaml` for model names and thresholds:
 - `graph.similarity_top_k`
 - `graph.similarity_threshold`
 - `graph.cooccur_threshold`
+- `paths.input_folder` (relative to the repo, or absolute), `paths.data_folder`, `paths.viz_folder`
 
 ## Data Contracts
 
@@ -121,6 +124,11 @@ Edit `config.yaml` for model names and thresholds:
 ### `data/embeddings.npy` + `data/embedding_index.json`
 - Embeddings matrix shape `[N, 512]`, dtype `float32`
 - Index map: `image_id -> row index`
+
+### `data/entities.jsonl` (A1 entity extraction only)
+- Per image: `image_id`, `entities`, `ocr_text`. Written only when every image is done.
+- `data/entities.partial.jsonl` holds the finished images of an interrupted extraction. The next
+  extraction reuses them, whichever backend made them; delete the file to start over.
 
 ### `data/graph_data.json`
 - `nodes[]`: image/object nodes

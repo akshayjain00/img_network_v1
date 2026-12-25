@@ -116,3 +116,15 @@ def test_onedrive_path_warns(tmp_path):
     lib = _library(tmp_path / "OneDrive" / "Pictures")
     results = doctor.check_input_folder(_config(str(lib)), project_root=tmp_path, ram_bytes=8 * GB)
     assert any(status == "WARN" and name == "OneDrive" for status, name, _ in results)
+
+
+def test_key_in_repo_is_reported_from_another_directory(tmp_path, monkeypatch):
+    repo, cwd = tmp_path / "repo", tmp_path / "elsewhere"
+    repo.mkdir()
+    cwd.mkdir()
+    (repo / ".openai_key").write_text("SECRET-VALUE", encoding="utf-8")
+    monkeypatch.setattr(doctor, "REPO", repo)
+    monkeypatch.setattr(doctor, "check_imports", lambda: [])
+    monkeypatch.setattr(doctor, "check_version_pins", lambda: [])
+    checks = doctor.run_checks(tmp_path / "none.yaml", cwd)
+    assert ("INFO", "key .openai_key", "present") in checks

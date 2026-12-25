@@ -6,6 +6,8 @@ from pathlib import Path
 from PIL import Image
 from PIL.ExifTags import IFD
 
+from src.io_utils import require_input_dir
+
 _EXIF_CAPABLE = {".jpg", ".jpeg"}  # formats that meaningfully carry EXIF dates
 
 _DATETIME_ORIGINAL = 36867  # Exif sub-IFD: DateTimeOriginal
@@ -30,6 +32,7 @@ def _has_exif_date(img: Image.Image) -> bool:
 
 
 def scan_corpus(input_dir: Path, formats: list[str]) -> dict:
+    require_input_dir(input_dir)
     allowed = {ext.lower() for ext in formats}
     by_ext: dict[str, int] = {}
     recognized_paths: list[Path] = []

@@ -18,10 +18,10 @@ def now_utc_iso() -> str:
 
 
 def ensure_dirs(project_root: Path, config: dict[str, Any]) -> dict[str, Path]:
+    """Resolve the configured folders and create the output ones, never the input folder."""
     input_dir = project_root / config["paths"]["input_folder"]
     data_dir = project_root / config["paths"]["data_folder"]
     viz_dir = project_root / config["paths"]["viz_folder"]
-    input_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
     viz_dir.mkdir(parents=True, exist_ok=True)
     return {
@@ -29,6 +29,23 @@ def ensure_dirs(project_root: Path, config: dict[str, Any]) -> dict[str, Path]:
         "data_dir": data_dir,
         "viz_dir": viz_dir,
     }
+
+
+def require_input_dir(input_dir: Path) -> None:
+    if not input_dir.is_dir():
+        raise FileNotFoundError(
+            f"Input folder not found: {input_dir} - create it and add photos, "
+            "or fix paths.input_folder in the config"
+        )
+
+
+def link_from(html_dir: Path, target: Path) -> str:
+    """Unquoted link that opens ``target`` from a page in ``html_dir``."""
+    try:
+        return Path(os.path.relpath(target, html_dir)).as_posix()
+    except ValueError:  # Windows: no relative path exists between two drives
+        posix = target.as_posix()
+        return f"file:{posix}" if posix.startswith("//") else f"file:///{posix}"
 
 
 def setup_logging(log_path: Path) -> logging.Logger:
