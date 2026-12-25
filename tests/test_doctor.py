@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -78,3 +79,40 @@ def test_main_exit_codes(tmp_path, capsys):
     )
     assert doctor.main(["--config", str(bad)]) == 1
     assert "RESULT: FAIL (1 failed)" in capsys.readouterr().out
+
+
+GB = 1_000_000_000
+
+
+def test_graph_memory_estimate_matches_measured_peak():
+    # Measured on macOS: graph step peaks at ~0.44 GB for 5,000 photos (2.2 x the N*N matrix).
+    assert doctor.graph_peak_gb(5_000) == pytest.approx(0.44, abs=0.01)
+    assert doctor.graph_peak_gb(10_000) == pytest.approx(1.76, abs=0.01)
+    assert doctor.graph_peak_gb(20_000) == pytest.approx(7.04, abs=0.01)
+
+
+def test_size_verdicts_against_ram():
+    ram = 16 * GB
+    assert doctor.check_library_size(5_000, ram)[0] == "PASS"
+    assert "fine" in doctor.check_library_size(5_000, ram)[2]
+    batches = doctor.check_library_size(20_000, ram)  # ~9.1 GB of 16
+    assert batches[0] == "WARN" and "run in batches" in batches[2]
+    too_large = doctor.check_library_size(30_000, ram)  # ~17.9 GB of 16
+    assert too_large[0] == "FAIL" and "too large as-is" in too_large[2]
+    assert doctor.check_library_size(5_000, None)[0] == "INFO"  # RAM unknown
+
+
+def test_input_folder_reports_size_verdict(tmp_path):
+    lib = _library(tmp_path / "lib")
+    results = doctor.check_input_folder(_config(str(lib)), project_root=tmp_path, ram_bytes=8 * GB)
+    assert "library size" in [name for _, name, _ in results]
+
+
+def test_onedrive_path_warns(tmp_path):
+    assert doctor.check_onedrive(Path("C:/Users/A/OneDrive/Pictures"))[0] == "WARN"
+    assert doctor.check_onedrive(Path("C:/Users/A/OneDrive - Contoso/Pictures"))[0] == "WARN"
+    assert doctor.check_onedrive(Path("D:/Photos/onedrive-export-not"))[0] == "WARN"
+    assert doctor.check_onedrive(Path("D:/Photos/2023"))[0] == "PASS"
+    lib = _library(tmp_path / "OneDrive" / "Pictures")
+    results = doctor.check_input_folder(_config(str(lib)), project_root=tmp_path, ram_bytes=8 * GB)
+    assert any(status == "WARN" and name == "OneDrive" for status, name, _ in results)

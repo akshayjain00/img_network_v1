@@ -118,7 +118,63 @@ def count_inputs(input_dir: Path, formats: list[str]) -> dict[str, int]:
     return counts
 
 
-def check_input_folder(config: dict[str, Any], project_root: Path = REPO) -> list[Check]:
+# Measured on macOS (2026-12-25): the graph step (src/build_graph.py) holds two N x N float64
+# matrices at peak, ~2.2 x 8 bytes per photo pair (0.44 GB at 5,000 photos), and the rest of
+# a CPU run peaked at ~2.07 GB resident.
+GRAPH_BYTES_PER_PAIR = 17.6
+BASE_RUN_GB = 2.07
+SAFE_FIRST_RUN = 5_000
+
+
+def graph_peak_gb(n_images: int) -> float:
+    return GRAPH_BYTES_PER_PAIR * n_images * n_images / 1e9
+
+
+def total_ram_bytes() -> int | None:
+    try:
+        import psutil  # installed with ultralytics
+
+        return int(psutil.virtual_memory().total)
+    except Exception:
+        return None
+
+
+def check_library_size(n_images: int, ram_bytes: int | None) -> Check:
+    need = BASE_RUN_GB + graph_peak_gb(n_images)
+    if not ram_bytes:
+        return ("INFO", "library size", f"{n_images} images need ~{need:.1f} GB; RAM unknown")
+    ram = ram_bytes / 1e9
+    headroom = max(0.5 * ram - BASE_RUN_GB, 0.0)
+    fine_up_to = int((headroom * 1e9 / GRAPH_BYTES_PER_PAIR) ** 0.5)
+    detail = f"{n_images} images need ~{need:.1f} GB of {ram:.0f} GB RAM"
+    if need <= 0.5 * ram:
+        return ("PASS", "library size", f"{detail} - fine")
+    if need <= 0.9 * ram:
+        return (
+            "WARN",
+            "library size",
+            f"{detail} - run in batches (fine up to ~{fine_up_to} images per run)",
+        )
+    return (
+        "FAIL",
+        "library size",
+        f"{detail} - too large as-is; run in batches of up to ~{fine_up_to} images",
+    )
+
+
+def check_onedrive(path: Path) -> Check:
+    if any(part.lower().startswith("onedrive") for part in path.parts):
+        return (
+            "WARN",
+            "OneDrive",
+            "folder is under OneDrive: cloud-only photos are downloaded on every run",
+        )
+    return ("PASS", "OneDrive", "not under OneDrive")
+
+
+def check_input_folder(
+    config: dict[str, Any], project_root: Path = REPO, ram_bytes: int | None = None
+) -> list[Check]:
     # Same resolution as src.io_utils.ensure_dirs: an absolute path wins over project_root.
     input_dir = project_root / config["paths"]["input_folder"]
     if not input_dir.is_dir():
@@ -139,6 +195,10 @@ def check_input_folder(config: dict[str, Any], project_root: Path = REPO) -> lis
                 " (not processed)",
             )
         )
+    if counts["images"]:
+        ram = ram_bytes if ram_bytes is not None else total_ram_bytes()
+        results.append(check_library_size(counts["images"], ram))
+    results.append(check_onedrive(input_dir))
     return results
 
 

@@ -109,3 +109,22 @@ def test_previews_come_from_configured_input_dir(tmp_path):
     assert f"previews/{previews[0].name}" in html
     # hover tooltip shows the preview too (pyvis JSON-escapes the quote as \u0027)
     assert f"src=\\u0027previews/{previews[0].name}" in html
+
+
+def test_pipeline_log_is_utf8(tmp_path):
+    # Windows' default cp1252 cannot encode many filenames that appear in error messages.
+    import logging
+
+    from src.io_utils import setup_logging
+
+    logger = logging.getLogger("img_indexing")
+    saved = logger.handlers[:]
+    logger.handlers.clear()
+    try:
+        setup_logging(tmp_path / "pipeline.log")
+        files = [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+        assert files and files[0].encoding == "utf-8"
+    finally:
+        for h in logger.handlers:
+            h.close()
+        logger.handlers[:] = saved
