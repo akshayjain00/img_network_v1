@@ -116,3 +116,29 @@ I applied 18 changes one at a time in a separate copy and ran the full suite eac
 - **Links:** 9 awkward names (spaces, `#`, `%`, `%20`, `?`, `&`, quotes, `<`, accents, Japanese, emoji) in 2 library locations and 3 page folders. Links were resolved the way a browser does, but no browser was opened. For Windows I used `ntpath` rules on another drive, a network share, and the same drive.
 - **Guide:** ran the step 16 commands with a wrong path. `doctor.py` and `run` both failed with the message the guide describes.
 - **Not checked:** anything on real Windows, a full `run` with the real CLIP model, and any real API response.
+
+## Confirmation of fix round
+
+**Verdict: ready to merge. H1, M1 and M2 are closed, and no new defect was found.** Scope: `89c07fa..ec4dbde` only, checked in a separate copy with fake backends on macOS. The verdict at the top of this file describes the code before this round.
+
+| Finding | Result | Evidence |
+|---|---|---|
+| H1 case A, changed backend | Closed | Resuming with a different VLM or OCR backend stopped with 0 calls and no file changed. Going back to the old settings finished the run with 2 calls |
+| H1 case B, old rows after a finished run | Closed | The later run extracted all 4 images afresh. The 3 old paid rows were kept in `entities.set-aside-1.jsonl` |
+| H1 case C, stopped just before clean-up | Closed | The next run, with a new backend, extracted everything afresh |
+| Partial file from before the change | Closed | Refused with 0 calls; file unchanged |
+| M1, key printed | Closed | 9 key-file variants on both backends (8 malformed, 1 normal), network blocked: the key was in no output, log line or traceback |
+| M2, untested promises | Closed | Emptying the partial file early failed 2 tests; a non-atomic final write failed 1 |
+
+- **Also checked:** a stop just before the final write kept the previous results and all paid rows. A partial file cut at each of its 172 possible lengths never gave a wrong or mixed result.
+- **Other mutations, all caught:** key printed, settings check removed, set-aside file deleted, `%` left unencoded.
+- **Checks:** `make verify` exit 0 with 241 passed; full suite 246 passed. The README and guide match the behaviour. Nothing personal was added.
+
+**Still open, none blocking:**
+- **L1:** an OCR failure still loses that image's paid VLM result.
+- **L2:** two extractions at once are still unsafe; the README now says to run one at a time.
+- **L4, in part:** an empty key file now gives a clear error, but `doctor.py` still says `present`.
+- **L5:** the probe still runs only from the repo folder.
+- **L6:** the first name is still in the guide's step 15.
+- **Limit of the H1 fix:** a provider changing a model behind the same name is not detected. The author's notes say so.
+- **Never tested:** real Windows, a full `run` with the real CLIP model, and any real API response.
