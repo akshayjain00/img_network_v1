@@ -160,4 +160,40 @@ Author-side checks added for the class:
 2. Rule for any saved result that is reused: before review, test that changing each input stops the
    reuse, that rows of a finished run do not return, and that a stop at each step of the clean-up is safe.
 
-Proof on the pushed commit: recorded in the next commit.
+### Proof, on commit `a5c5f88` in a fresh clone (macOS, empty uv package cache)
+
+| Check | Result |
+|---|---|
+| `uv sync --locked` | exit 0, 117 packages |
+| `scripts/doctor.py` | only the expected missing-input-folder `FAIL` |
+| `uv run make verify` | 241 passed; ruff and mypy clean |
+| `uv run pytest tests -q` | 246 passed |
+| `main.py run` with no input folder | `Input folder not found: ...` |
+| 6 runs of 120 images with 69 `SIGKILL`s at random moments | every final file complete and correct; 35 repeated calls, never more than one per kill |
+| Partial file cut at each of its 162 possible lengths | every resume correct |
+| Mutations | 32 of 32 caught: the 14 above, and the 18 below |
+
+| Mutation | Tests failed |
+|---|---|
+| R1. _read_key prints key | 2 |
+| R1b. _read_key logs key | 2 |
+| R2. Partial emptied before final write | 2 |
+| R2b. Partial retired before final write | 4 |
+| R3. Final write not atomic | 1 |
+| R4. % left unencoded | 4 |
+| H1a. Settings never compared | 4 |
+| H1b. Vlm settings only | 1 |
+| H1c. Unknown settings accepted | 1 |
+| H1d. Old-format file accepted | 1 |
+| H1e. Finished marker ignored | 2 |
+| H1f. Digest not compared | 1 |
+| H1g. Set-aside overwritten | 1 |
+| H1h. Prompt not in openai settings | 1 |
+| H1i. Detail not in openai settings | 1 |
+| M1a. Key not validated | 12 |
+| M1b. Error shows file content | 12 |
+| L3. Duplicate id extracted twice | 1 |
+
+R1 to R4 are the review's survivors. Its fifth survivor, removing `fsync` alone, was not re-run and is
+still expected to survive: it matters only for power loss. A full `run` with the real CLIP model was not
+retried; this network blocked the download in the first round.
