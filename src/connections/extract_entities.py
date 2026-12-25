@@ -408,9 +408,9 @@ def _florence2() -> tuple[Any, Any]:
         from src.device import resolve_device
 
         device = resolve_device()
-        model = AutoModelForCausalLM.from_pretrained(_FLORENCE_MODEL, trust_remote_code=True).to(
-            device
-        )
+        # Any: transformers' stub types .to() as taking a PreTrainedModel, not a device string.
+        model: Any = AutoModelForCausalLM.from_pretrained(_FLORENCE_MODEL, trust_remote_code=True)
+        model = model.to(device)
         model.eval()
         processor = AutoProcessor.from_pretrained(_FLORENCE_MODEL, trust_remote_code=True)
         _FLORENCE_CACHE = (model, processor)
