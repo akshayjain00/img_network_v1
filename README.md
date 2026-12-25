@@ -35,28 +35,45 @@ img_indexing/
 
 ## Setup
 
-### Conda
+One command on macOS, Linux or Windows, after installing [uv](https://docs.astral.sh/uv/):
 
 ```bash
-conda env create -f environment.yml
-conda activate img-indexing
+uv sync --locked
 ```
 
-### venv + pip
+This installs Python 3.11 (if missing), every package at the version pinned in `uv.lock`,
+the dev tools, and the spaCy model `en_core_web_sm`. Then check the machine:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv run python scripts/doctor.py
 ```
+
+Windows step-by-step guide: [docs/setup/START-ON-WINDOWS.md](docs/setup/START-ON-WINDOWS.md).
+
+Python is pinned to 3.11 because that is what the test suite runs on.
+`requirements.txt` / `requirements-dev.txt` are generated from `uv.lock` (`make requirements`),
+so `pip install -r requirements.txt -r requirements-dev.txt` into a Python 3.11 venv also works.
+`environment.yml` (conda) defers to those files.
+
+### Checks without make
+
+Windows has no `make`. Each Makefile target has a plain equivalent:
+
+| Makefile target | Plain command |
+|---|---|
+| `make verify` (1/4) | `uv run ruff check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests` |
+| `make verify` (2/4) | `uv run ruff format --check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests` |
+| `make verify` (3/4) | `uv run mypy` |
+| `make verify` (4/4) | `uv run pytest tests -q` (the full suite; `make verify` runs a subset of these files) |
+| `make doctor` | `uv run python scripts/doctor.py` |
+| `make requirements` | the three `uv lock` / `uv export ...` lines in `Makefile` |
 
 ## Quickstart
 
-Run from `/Users/akshay.jain/Desktop/AI/codex/img_indexing`.
+Run from the repo folder. Prefix commands with `uv run`, or activate `.venv` first.
 
 ```bash
-source .venv/bin/activate
-python main.py ingest --dry-run
+uv run python main.py ingest --dry-run
 python main.py run
 python main.py search --query "sunset beach" --k 5
 python main.py validate
