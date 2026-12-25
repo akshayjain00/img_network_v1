@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
+import traceback
 import types
 import urllib.request
 from pathlib import Path
@@ -295,17 +297,22 @@ def _manifest(tmp_path: Path, ids: list[str] = IDS) -> tuple[Path, Path]:
 class FakeVlm:
     """Counts calls; raises KeyboardInterrupt (Ctrl-C) on reaching ``stop_at``."""
 
-    def __init__(self, stop_at: str | None = None):
+    def __init__(self, stop_at: str | None = None, model: str = "OLD"):
         self.stop_at = stop_at
+        self.model = model
         self.calls: list[str] = []
+
+    def settings(self) -> dict:
+        return {"backend": "fake", "model": self.model}
 
     def __call__(self, path: Path) -> dict:
         if path.stem == self.stop_at:
             raise KeyboardInterrupt
         self.calls.append(path.stem)
-        return {"entities": [f"thing-{path.stem}"]}
+        return {"entities": [f"{self.model}:{path.stem}"]}
 
 
+@extract_entities.with_settings(lambda: {"backend": "fake-ocr"})
 def _fake_ocr(path: Path) -> list[dict]:
     return [
         {"text": f"SIGN {path.stem}", "conf": 0.9, "bbox": [0, 0, 1, 1]},
@@ -317,9 +324,9 @@ def _extract(dirs: tuple[Path, Path], vlm, **kw):
     return extract_corpus(*dirs, vlm_fn=vlm, ocr_fn=_fake_ocr, **kw)
 
 
-def _interrupt(dirs: tuple[Path, Path], stop_at: str) -> None:
+def _interrupt(dirs: tuple[Path, Path], stop_at: str, model: str = "OLD") -> None:
     with pytest.raises(KeyboardInterrupt):
-        _extract(dirs, FakeVlm(stop_at=stop_at))
+        _extract(dirs, FakeVlm(stop_at=stop_at, model=model))
 
 
 def _uninterrupted(tmp_path: Path, **kw):
@@ -358,8 +365,11 @@ def test_hard_kill_keeps_finished_images(tmp_path: Path):
     script = (
         "import os, sys; from pathlib import Path\n"
         "from src.connections.extract_entities import extract_corpus\n"
-        "vlm = lambda p: os._exit(9) if p.stem == 'c' else {'entities': ['thing-' + p.stem]}\n"
-        "extract_corpus(Path(sys.argv[1]), Path(sys.argv[2]), vlm_fn=vlm, ocr_fn=lambda p: [])\n"
+        "vlm = lambda p: os._exit(9) if p.stem == 'c' else {'entities': ['OLD:' + p.stem]}\n"
+        "ocr = lambda p: []\n"
+        "vlm.settings = lambda: {'backend': 'fake', 'model': 'OLD'}\n"
+        "ocr.settings = lambda: {'backend': 'fake-ocr'}\n"
+        "extract_corpus(Path(sys.argv[1]), Path(sys.argv[2]), vlm_fn=vlm, ocr_fn=ocr)\n"
     )
     repo = Path(__file__).resolve().parents[1]
     killed = subprocess.run([sys.executable, "-c", script, *map(str, dirs)], cwd=repo)
@@ -406,12 +416,244 @@ def test_resume_applies_the_current_conf_floor_to_saved_images(tmp_path: Path):
     assert "faint a" in records[0]["entities"]
 
 
-def test_saved_image_missing_from_manifest_is_not_lost(tmp_path: Path):
+# --- saved results are reused only with the settings that made them ---
+
+
+def _progress(data_dir: Path) -> Path:
+    return data_dir / "entities.partial.jsonl"
+
+
+def _assert_refused(dirs: tuple[Path, Path], vlm: FakeVlm, *names: str, ocr_fn=_fake_ocr) -> None:
+    """The run stops before any backend call, changes no file, and says why."""
+    before = {p: p.read_bytes() for p in dirs[0].iterdir()}
+    with pytest.raises(RuntimeError) as err:
+        extract_corpus(*dirs, vlm_fn=vlm, ocr_fn=ocr_fn)
+    assert vlm.calls == []
+    assert {p: p.read_bytes() for p in dirs[0].iterdir()} == before
+    for text in (str(_progress(dirs[0])), *names):
+        assert text in str(err.value)
+
+
+def test_changed_vlm_settings_never_mix(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "c", model="OLD")
+    _assert_refused(dirs, FakeVlm(model="NEW"), "OLD", "NEW")
+    # Both ways out work: restore the old settings, or move the file and start over.
+    kept = _progress(dirs[0]).read_bytes()
+    assert _extract(dirs, FakeVlm(model="OLD"))[3]["entities"][0] == "OLD:d"
+    _progress(dirs[0]).write_bytes(kept)
+    _progress(dirs[0]).rename(tmp_path / "moved.jsonl")
+    fresh = FakeVlm(model="NEW")
+    records = _extract(dirs, fresh)
+    assert fresh.calls == IDS
+    assert [r["entities"][0] for r in records] == ["NEW:a", "NEW:b", "NEW:c", "NEW:d"]
+
+
+def test_changed_ocr_settings_never_mix(tmp_path: Path):
+    @extract_entities.with_settings(lambda: {"backend": "other-ocr"})
+    def other_ocr(_path: Path) -> list[dict]:
+        return []
+
     dirs = _manifest(tmp_path)
     _interrupt(dirs, "c")
-    _manifest(tmp_path, ["a"])  # the manifest temporarily lacks b
-    assert [r["image_id"] for r in _extract(dirs, FakeVlm())] == ["a"]
+    _assert_refused(dirs, FakeVlm(), "fake-ocr", "other-ocr", ocr_fn=other_ocr)
+
+
+def test_partial_file_without_settings_is_refused(tmp_path: Path):
+    # The format written before settings were recorded.
+    dirs = _manifest(tmp_path)
+    row = {"image_id": "a", "entities": ["paid"], "ocr": []}
+    _progress(dirs[0]).write_text(json.dumps(row) + "\n", encoding="utf-8")
+    _assert_refused(dirs, FakeVlm(), "not recorded", "OLD")
+
+
+def test_partial_file_with_nothing_saved_does_not_block_new_settings(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "a", model="OLD")
+    fresh = FakeVlm(model="NEW")
+    _extract(dirs, fresh)
+    assert fresh.calls == IDS
+
+
+def test_backend_that_declares_no_settings_cannot_resume(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+
+    def undeclared(path: Path) -> dict:
+        if path.stem == "c":
+            raise KeyboardInterrupt
+        return {"entities": []}
+
+    for _ in range(2):  # the first run saves a and b; the second cannot tell what made them
+        with pytest.raises((KeyboardInterrupt, RuntimeError)) as err:
+            _extract(dirs, undeclared)
+    assert err.type is RuntimeError
+
+
+def test_rows_unused_by_a_finished_run_are_set_aside_not_reused(tmp_path: Path):
+    dirs = _manifest(tmp_path)
+    _interrupt(dirs, "d")  # a, b and c are saved
+    paid = _progress(dirs[0]).read_text(encoding="utf-8")
+    _manifest(tmp_path, ["a"])
+    with pytest.warns(UserWarning, match="set-aside-1"):
+        _extract(dirs, FakeVlm())
+    assert not _progress(dirs[0]).exists()
+    aside = (dirs[0] / "entities.set-aside-1.jsonl").read_text(encoding="utf-8")
+    assert set(paid.splitlines()) <= set(aside.splitlines())  # nothing paid for is lost
+
     _manifest(tmp_path)
+    later = FakeVlm()
+    _extract(dirs, later)
+    assert later.calls == IDS
+
+    # A second set-aside does not overwrite the first.
+    _interrupt(dirs, "d")
+    _manifest(tmp_path, ["a"])
+    with pytest.warns(UserWarning, match="set-aside-2"):
+        _extract(dirs, FakeVlm())
+    assert (dirs[0] / "entities.set-aside-1.jsonl").read_text(encoding="utf-8") == aside
+
+
+@pytest.mark.parametrize("model", ["OLD", "NEW"])
+def test_kill_after_final_write_does_not_revive_the_finished_run(
+    tmp_path: Path, monkeypatch, model: str
+):
+    dirs = _manifest(tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", _raise_interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            _extract(dirs, FakeVlm())
+    assert _progress(dirs[0]).exists()
+    assert len(_written(dirs[0])) == 4
+    later = FakeVlm(model=model)
+    records = _extract(dirs, later)
+    assert later.calls == IDS
+    assert [r["entities"][0] for r in records] == [f"{model}:{i}" for i in IDS]
+
+
+def _raise_interrupt(*_args, **_kw):
+    raise KeyboardInterrupt
+
+
+def test_failed_final_write_loses_nothing(tmp_path: Path, monkeypatch):
+    dirs = _manifest(tmp_path)
+    before = _extract(dirs, FakeVlm(model="BEFORE"))
+    real_replace = os.replace
+
+    def replace(src, dst):  # stop at the last instant before the new file appears
+        if Path(dst).name == "entities.jsonl":
+            raise KeyboardInterrupt
+        real_replace(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", replace)
+        with pytest.raises(KeyboardInterrupt):
+            _extract(dirs, FakeVlm())
+    assert _written(dirs[0]) == before
     resumed = FakeVlm()
-    _extract(dirs, resumed)
-    assert "b" not in resumed.calls
+    records = _extract(dirs, resumed)
+    assert resumed.calls == []
+    assert records == _uninterrupted(tmp_path)
+    assert _written(dirs[0]) == records
+
+
+def test_duplicate_manifest_id_is_extracted_once(tmp_path: Path):
+    dirs = _manifest(tmp_path, ["a", "b", "a"])
+    vlm = FakeVlm()
+    assert [r["image_id"] for r in _extract(dirs, vlm)] == ["a", "b", "a"]
+    assert vlm.calls == ["a", "b"]
+
+
+REAL_BACKENDS = [
+    extract_entities.claude_haiku_vlm,
+    extract_entities.openai_vlm,
+    extract_entities.gemini_vlm,
+    extract_entities.florence2_vlm,
+    extract_entities.florence2_ocr,
+    extract_entities.ocrmac_ocr,
+]
+
+
+def _constants_used(fn) -> set[str]:
+    """Module constants (models, prompts, options) a backend uses, helpers included."""
+    found: set[str] = set()
+    for name in fn.__code__.co_names:
+        value = getattr(extract_entities, name, None)
+        if isinstance(value, types.FunctionType) and value.__module__ == fn.__module__:
+            found |= _constants_used(value)
+        elif name.isupper() and isinstance(value, (str, int, dict)):
+            found.add(name)
+    return found
+
+
+@pytest.mark.parametrize("backend", REAL_BACKENDS, ids=lambda fn: fn.__name__)
+def test_every_constant_a_backend_uses_is_part_of_its_settings(backend, monkeypatch):
+    # Fails when someone adds a model, prompt or option without recording it.
+    original = backend.settings()
+    assert original["backend"] == backend.__name__
+    assert json.loads(json.dumps(original)) == original
+    constants = _constants_used(backend)
+    assert constants or backend is extract_entities.ocrmac_ocr
+    for name in constants:
+        value = getattr(extract_entities, name)
+        changed = {**value, "extra": 1} if isinstance(value, dict) else value * 2
+        with monkeypatch.context() as m:
+            m.setattr(extract_entities, name, changed)
+            assert backend.settings() != original, name
+
+
+def test_ocrmac_settings_follow_the_macos_version(monkeypatch):
+    # Text recognition is part of macOS, so an update can change its output.
+    before = extract_entities.ocrmac_ocr.settings()
+    monkeypatch.setattr("platform.mac_ver", lambda: ("99.9", ("", "", ""), ""))
+    assert extract_entities.ocrmac_ocr.settings() != before
+
+
+# --- a key is never shown ---
+
+KEY = "SECRET" + "KEY1"
+MALFORMED_KEYS = {
+    "two_lines": f"{KEY}\n{KEY}\n".encode(),
+    "space": f"{KEY} {KEY}".encode(),
+    "control_character": f"{KEY}\x00".encode(),
+    "not_ascii": f"{KEY}\u00e9".encode(),
+    "utf16": KEY.encode("utf-16"),
+    "invalid_utf8": KEY.encode() + b"\xff",
+    "empty": b"",
+    "blank": b" \n",
+}
+
+
+def _all_text(exc: BaseException | None) -> str:
+    """Full traceback, plus message and data of every chained exception."""
+    assert exc is not None
+    text = "".join(traceback.format_exception(exc))
+    while exc is not None:
+        text += repr(exc) + repr(vars(exc)) + repr(exc.args)
+        exc = exc.__cause__ or exc.__context__
+    return text
+
+
+@pytest.mark.parametrize("name, key_used", KEY_BACKENDS)
+@pytest.mark.parametrize("content", MALFORMED_KEYS.values(), ids=MALFORMED_KEYS)
+def test_malformed_key_file_is_named_but_never_shown(
+    name, key_used, content, repo_and_cwd, tmp_path, monkeypatch, capfd, caplog
+):
+    repo, _cwd = repo_and_cwd
+    (repo / name).write_bytes(content)
+    caplog.set_level(0)
+    with pytest.raises(ValueError) as err:
+        key_used(monkeypatch, _photo(tmp_path))
+    assert str(repo / name) in str(err.value)
+    shown = _all_text(err.value) + caplog.text + "".join(capfd.readouterr())
+    assert KEY not in shown and repr(KEY.encode("utf-16-le"))[2:-1] not in shown
+
+
+@pytest.mark.parametrize("name, key_used", KEY_BACKENDS)
+def test_good_key_is_never_printed_or_logged(
+    name, key_used, repo_and_cwd, tmp_path, monkeypatch, capfd, caplog
+):
+    repo, _cwd = repo_and_cwd
+    (repo / name).write_bytes(f"{KEY}\r\n".encode())
+    caplog.set_level(0)
+    assert key_used(monkeypatch, _photo(tmp_path)) == KEY
+    assert KEY not in caplog.text + "".join(capfd.readouterr())

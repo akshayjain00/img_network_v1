@@ -27,24 +27,31 @@ Design:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
+import platform
+import warnings
+from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Final, TypeVar
 
 from src.connections.a1_types import EntityRecord, OcrSpan
 from src.io_utils import atomic_write_jsonl, read_jsonl
 
 VlmFn = Callable[[Path], dict[str, Any]]
 OcrFn = Callable[[Path], list[dict[str, Any]]]
+_Fn = TypeVar("_Fn", bound=Callable[..., Any])
 
 _METADATA_FILENAME = "metadata.jsonl"
 _ENTITIES_FILENAME = "entities.jsonl"
 _PROGRESS_FILENAME = "entities.partial.jsonl"  # finished images of an unfinished run
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Validation-only real backend constants.
+# Real backend constants. Everything here that a backend uses changes its output, so
+# it must also be in that backend's ``with_settings`` (a test enforces this).
 _HAIKU_MODEL = "claude-haiku-4-5-20251001"
+_HAIKU_MAX_TOKENS = 1024
 _VLM_PROMPT = (
     "List every distinct physical object, place, brand, and notable visual "
     "element you see in this image. Respond with ONLY a JSON object of the form "
@@ -55,12 +62,16 @@ _VLM_PROMPT = (
 _OPENAI_MODEL = "gpt-4o-mini"
 _GEMINI_MODEL = "gemini-2.5-flash"
 _OPENAI_MAX_PX = 512
+_OPENAI_DETAIL: Final = "low"
+_OPENAI_FORMAT: Final = "json_object"
+_GEMINI_CONFIG = {"response_mime_type": "application/json"}
 
 # Florence-2 local backend constants (no-cloud alternative to the VLM backends;
 # adopted from pixlstash's local-inference approach). MIT-licensed model.
 _FLORENCE_MODEL = "microsoft/Florence-2-base"
 _FLORENCE_ENTITY_TASK = "<DENSE_REGION_CAPTION>"
 _FLORENCE_OCR_TASK = "<OCR_WITH_REGION>"
+_FLORENCE_GENERATE = {"max_new_tokens": 1024, "num_beams": 3, "do_sample": False}
 _OPENAI_PROMPT = (
     "List the distinct, concrete visual entities in this photo — physical "
     "objects, places, landmarks, and brands — as a JSON object "
@@ -69,6 +80,36 @@ _OPENAI_PROMPT = (
     "(e.g. 'ceramic mug' not 'mug'), but DO NOT hallucinate things you don't "
     "see. Do NOT transcribe on-image text — that is captured separately."
 )
+
+
+def with_settings(describe: Callable[[], dict[str, Any]]) -> Callable[[_Fn], _Fn]:
+    """Declare what determines a backend's output, as a JSON-ready dict.
+
+    :func:`extract_corpus` saves it with each interrupted run and refuses to
+    resume when it differs.
+    """
+
+    def mark(fn: _Fn) -> _Fn:
+        setattr(fn, "settings", describe)
+        return fn
+
+    return mark
+
+
+def _settings_of(fn: Callable[..., Any]) -> dict[str, Any] | None:
+    describe = getattr(fn, "settings", None)
+    return describe() if callable(describe) else None
+
+
+def _hash(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+
+
+def _version(package: str) -> str:
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return "not installed"
 
 
 def parse_vlm_response(raw: dict[str, Any]) -> list[str]:
@@ -194,21 +235,72 @@ def build_entity_record(
     return EntityRecord(image_id=image_id, entities=merged, ocr_text=ocr_spans)
 
 
-def _load_progress(path: Path) -> dict[str, dict[str, Any]]:
-    """Saved images by id, skipping any line an interruption left half-written."""
+def _load_progress(path: Path) -> tuple[Any, dict[str, dict[str, Any]], str | None]:
+    """Read a partial file: (settings, saved images by id, finished-run digest).
+
+    Skips any line an interruption left half-written. Settings are ``None`` in a
+    file from before they were recorded.
+    """
+    settings: Any = None
+    finished: str | None = None
     saved: dict[str, dict[str, Any]] = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 row = json.loads(line)
-                saved[row["image_id"]] = {
-                    "image_id": row["image_id"],
-                    "entities": row["entities"],
-                    "ocr": row["ocr"],
-                }
+                if "settings" in row:
+                    settings = row["settings"]
+                elif "finished" in row:
+                    finished = row["finished"]
+                else:
+                    saved[row["image_id"]] = {
+                        "image_id": row["image_id"],
+                        "entities": row["entities"],
+                        "ocr": row["ocr"],
+                    }
             except (ValueError, KeyError, TypeError):
                 continue
-    return saved
+    return settings, saved, finished
+
+
+def _digest(rows: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()
+
+
+def _retire_progress(path: Path, saved_ids: set[str], final_ids: set[str]) -> None:
+    """Take a finished run's partial file out of use, so its rows never come back.
+
+    Every row is normally in ``entities.jsonl`` by now, so the file is deleted. If
+    some are not (their images left the manifest), it is renamed instead: they
+    were paid for.
+    """
+    if saved_ids <= final_ids:
+        path.unlink()
+        return
+    n = 1
+    while (aside := path.with_name(f"entities.set-aside-{n}.jsonl")).exists():
+        n += 1
+    path.rename(aside)
+    warnings.warn(
+        f"{len(saved_ids - final_ids)} saved images are not in the manifest; kept in {aside}",
+        stacklevel=3,
+    )
+
+
+def _check_same_settings(path: Path, n_saved: int, saved: Any, now: dict[str, Any]) -> None:
+    """Stop unless ``saved`` and ``now`` are both fully known and equal."""
+    if saved == now and all(now.values()):
+        return
+    was = json.dumps(saved) if saved else "not recorded (file from an older version)"
+    raise RuntimeError(
+        f"{path} holds {n_saved} finished images of an interrupted run, made with other or "
+        "unknown settings. Nothing was changed.\n"
+        f"  saved with: {was}\n"
+        f"  this run:   {json.dumps(now)} (null = the backend declares no settings)\n"
+        "To finish that run, go back to the settings it was saved with. To start over with "
+        "this run's settings, move or rename the file first; every image is then extracted "
+        "(and paid for) again."
+    )
 
 
 def extract_corpus(
@@ -231,11 +323,16 @@ def extract_corpus(
     writer and also returned.
 
     Backend calls can cost money, so each image is saved to
-    ``entities.partial.jsonl`` as soon as it finishes. After an interruption, the
-    next call reuses those images (whichever backend produced them) and only runs
-    the rest; delete that file to start over. OCR is saved before ``conf_floor``
-    is applied, so the current floor always holds. ``entities.jsonl`` is replaced
-    only once every image is done, and a run after that extracts afresh.
+    ``entities.partial.jsonl`` as soon as it finishes, together with the settings
+    of both backends (:func:`with_settings`). After an interruption, the next call
+    reuses those images and only runs the rest, but only if both backends declare
+    exactly the saved settings. Otherwise it raises ``RuntimeError`` before any
+    backend call and changes nothing. OCR is saved before ``conf_floor`` is
+    applied, so the current floor always holds.
+
+    ``entities.jsonl`` is replaced only once every image is done, and a run after
+    that extracts afresh. Saved images that are not in the manifest by then move to
+    ``entities.set-aside-<n>.jsonl``, which is never read back.
 
     The backends are injected so tests drive this with canned fixtures; the real
     cloud/OCR backends are never called here.
@@ -244,13 +341,21 @@ def extract_corpus(
     input_dir = Path(input_dir)
     progress_path = data_dir / _PROGRESS_FILENAME
     records: list[EntityRecord] = []
-    saved = _load_progress(progress_path)
+    settings = {"vlm": _settings_of(vlm_fn), "ocr": _settings_of(ocr_fn)}
+    saved_settings, saved, finished = _load_progress(progress_path)
+    if finished is not None:
+        final = read_jsonl(data_dir / _ENTITIES_FILENAME)
+        if finished == _digest(final):  # stopped after the final write, before clean-up
+            _retire_progress(progress_path, set(saved), {r["image_id"] for r in final})
+            saved = {}
+    if saved:
+        _check_same_settings(progress_path, len(saved), saved_settings, settings)
     # Rewrite first, so new lines never follow a half-written one.
-    atomic_write_jsonl(progress_path, list(saved.values()))
+    atomic_write_jsonl(progress_path, [{"settings": settings}, *saved.values()])
     with progress_path.open("a", encoding="utf-8") as progress:
         for row in read_jsonl(data_dir / _METADATA_FILENAME):
             image_id = row["image_id"]
-            done = saved.pop(image_id, None)
+            done = saved.get(image_id)
             if done is None:
                 image_path = input_dir / row["relative_path"]
                 done = {
@@ -261,24 +366,49 @@ def extract_corpus(
                 progress.write(json.dumps(done) + "\n")
                 progress.flush()
                 os.fsync(progress.fileno())
+                saved[image_id] = done
             records.append(build_entity_record(image_id, done, done["ocr"], conf_floor=conf_floor))
-    atomic_write_jsonl(data_dir / _ENTITIES_FILENAME, [dict(r) for r in records])
-    if saved:  # images not in this manifest: keep them for a manifest that has them
-        atomic_write_jsonl(progress_path, list(saved.values()))
-    else:
-        progress_path.unlink()
+        final = [dict(r) for r in records]
+        # Lets the next run tell "finished" from "interrupted" if this one stops below.
+        progress.write(json.dumps({"finished": _digest(final)}) + "\n")
+    atomic_write_jsonl(data_dir / _ENTITIES_FILENAME, final)
+    _retire_progress(progress_path, set(saved), {r["image_id"] for r in records})
     return records
 
 
+def _parse_key(content: bytes) -> str | None:
+    """The key, or ``None`` unless the file is one line of printable ASCII."""
+    key = content.strip()
+    return key.decode("ascii") if key and all(33 <= byte <= 126 for byte in key) else None
+
+
 def _read_key(name: str) -> str:
-    """Read a key file from the repo folder, else from the current directory."""
+    """Read a key file from the repo folder, else from the current directory.
+
+    A malformed file is rejected here, because HTTP libraries quote a bad header
+    value, and so the key, in their error messages.
+    """
     in_repo = _REPO_ROOT / name
     path = in_repo if in_repo.is_file() else Path(name)
     if not path.is_file():
         raise FileNotFoundError(f"Key file not found: {in_repo}")
-    return path.read_text().strip()
+    key = _parse_key(path.read_bytes())
+    if key is None:
+        raise ValueError(
+            f"Key file is malformed: {path} - it must hold only the key, on one line, "
+            "as plain ASCII text without spaces (contents not shown)"
+        )
+    return key
 
 
+@with_settings(
+    lambda: {
+        "backend": "claude_haiku_vlm",
+        "model": _HAIKU_MODEL,
+        "prompt_sha256": _hash(_VLM_PROMPT),
+        "max_tokens": _HAIKU_MAX_TOKENS,
+    }
+)
 def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
     """Real cloud-VLM backend — VALIDATION ONLY; not exercised by tests.
 
@@ -300,7 +430,7 @@ def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
     client = anthropic.Anthropic()
     message = client.messages.create(
         model=_HAIKU_MODEL,
-        max_tokens=1024,
+        max_tokens=_HAIKU_MAX_TOKENS,
         messages=[
             {
                 "role": "user",
@@ -322,6 +452,16 @@ def claude_haiku_vlm(image_path: Path) -> dict[str, Any]:
     return json.loads(text)
 
 
+@with_settings(
+    lambda: {
+        "backend": "openai_vlm",
+        "model": _OPENAI_MODEL,
+        "prompt_sha256": _hash(_OPENAI_PROMPT),
+        "max_px": _OPENAI_MAX_PX,
+        "detail": _OPENAI_DETAIL,
+        "format": _OPENAI_FORMAT,
+    }
+)
 def openai_vlm(image_path: Path) -> dict[str, Any]:
     """Real OpenAI vision backend (gpt-4o-mini) — Task 8 feasibility smoke glue.
 
@@ -352,7 +492,7 @@ def openai_vlm(image_path: Path) -> dict[str, Any]:
     client = OpenAI(api_key=key)
     response = client.chat.completions.create(
         model=_OPENAI_MODEL,
-        response_format={"type": "json_object"},
+        response_format={"type": _OPENAI_FORMAT},
         messages=[
             {
                 "role": "user",
@@ -362,7 +502,7 @@ def openai_vlm(image_path: Path) -> dict[str, Any]:
                         "type": "image_url",
                         "image_url": {
                             "url": f"data:image/png;base64,{image_b64}",
-                            "detail": "low",
+                            "detail": _OPENAI_DETAIL,
                         },
                     },
                 ],
@@ -372,6 +512,15 @@ def openai_vlm(image_path: Path) -> dict[str, Any]:
     return json.loads(response.choices[0].message.content or "{}")
 
 
+@with_settings(
+    lambda: {
+        "backend": "gemini_vlm",
+        "model": _GEMINI_MODEL,
+        "prompt_sha256": _hash(_OPENAI_PROMPT),
+        "max_px": _OPENAI_MAX_PX,
+        "config": _GEMINI_CONFIG,
+    }
+)
 def gemini_vlm(image_path: Path) -> dict[str, Any]:
     """Real Gemini 2.5 Flash vision backend (stdlib REST) — Task 8 feasibility fallback.
 
@@ -410,7 +559,7 @@ def gemini_vlm(image_path: Path) -> dict[str, Any]:
                 ]
             }
         ],
-        "generationConfig": {"response_mime_type": "application/json"},
+        "generationConfig": _GEMINI_CONFIG,
     }
     req = urllib.request.Request(
         url,
@@ -483,9 +632,7 @@ def _florence_run(image_path: Path, task: str) -> dict[str, Any]:
         generated = model.generate(
             input_ids=inputs["input_ids"],
             pixel_values=inputs["pixel_values"],
-            max_new_tokens=1024,
-            num_beams=3,
-            do_sample=False,
+            **_FLORENCE_GENERATE,
         )
     text = processor.batch_decode(generated, skip_special_tokens=False)[0]
     result: dict[str, Any] = processor.post_process_generation(
@@ -494,6 +641,17 @@ def _florence_run(image_path: Path, task: str) -> dict[str, Any]:
     return result
 
 
+def _florence_settings(backend: str, task: str) -> dict[str, Any]:
+    return {
+        "backend": backend,
+        "model": _FLORENCE_MODEL,
+        "task": task,
+        "generate": _FLORENCE_GENERATE,
+        "transformers": _version("transformers"),
+    }
+
+
+@with_settings(lambda: _florence_settings("florence2_vlm", _FLORENCE_ENTITY_TASK))
 def florence2_vlm(image_path: Path) -> dict[str, Any]:
     """Local Florence-2 entity backend — no API key, no photo egress.
 
@@ -508,6 +666,7 @@ def florence2_vlm(image_path: Path) -> dict[str, Any]:
     )
 
 
+@with_settings(lambda: _florence_settings("florence2_ocr", _FLORENCE_OCR_TASK))
 def florence2_ocr(image_path: Path) -> list[dict[str, Any]]:
     """Local Florence-2 OCR backend — the cross-platform ocrmac replacement.
 
@@ -519,6 +678,13 @@ def florence2_ocr(image_path: Path) -> list[dict[str, Any]]:
     return florence_ocr_to_spans(_florence_run(image_path, _FLORENCE_OCR_TASK))
 
 
+@with_settings(
+    lambda: {
+        "backend": "ocrmac_ocr",
+        "ocrmac": _version("ocrmac"),
+        "macos": platform.mac_ver()[0],  # the recognition model ships with macOS
+    }
+)
 def ocrmac_ocr(image_path: Path) -> list[dict[str, Any]]:
     """Real macOS Vision OCR backend — VALIDATION ONLY; not exercised by tests.
 

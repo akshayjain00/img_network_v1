@@ -2,12 +2,13 @@
 What this is:      Four reported setup defects: how each was reproduced, the fix, and the mutations that show the tests can fail.
 Who it's for:      Whoever reviews or merges branch setup/repeatable-2026-12-25.
 What to do with it: Check the fixes against the evidence, then settle the open decisions at the end.
-Status:            draft (author-verified on macOS; not run on Windows; no independent review)
+Status:            draft (author-verified on macOS; not run on Windows; blind-reviewed, fix round 1 applied and not re-reviewed)
 ```
 
 # Four setup defects: evidence and fixes
 
-**All four reproduced and are fixed.** The full suite went from 182 to 212 tests. With the new tests
+**All four reproduced and are fixed.** The first round took the full suite from
+182 to 212 tests; [fix round 1](#fix-round-1-after-the-blind-review) took it to 246. With the new tests
 on the old source (`b9714dd`), 23 failed and 189 passed. The other 7 new tests passed there too:
 they are guards for behaviour that must not change. No real API call was made; the backends were
 driven with a fake `openai` module and a fake `urlopen`.
@@ -43,8 +44,9 @@ driven with a fake `openai` module and a fake `urlopen`.
   `entities.jsonl` is replaced atomically, and only when every image is done.
 - **Also covered:** a process killed without clean-up, repeated interruptions, a changed `conf_floor`
   on resume, and saved images that the current manifest lacks.
-- **Limits:** the image in progress when the run stops is not saved. Saved images are reused even if
-  the resumed run uses another backend; delete the partial file to start over.
+- **Limit:** the image in progress when the run stops is not saved.
+- **Corrected in fix round 1 (H1):** the first version reused saved images whatever backend, model or
+  prompt made them.
 - **Tests:** `test_a1_extract.py` (resume tests).
 
 ## 4. The fallback image link broke for folders outside the repo
@@ -59,7 +61,7 @@ driven with a fake `openai` module and a fake `urlopen`.
 - **Tests:** `test_windows_portability.py`. They resolve each link as a browser would; no browser was
   opened. The other-drive case is simulated on macOS.
 
-## Mutations
+## Mutations (first round)
 
 Each was applied alone, the full suite was run, and the change was reverted. All 14 were caught.
 
@@ -83,7 +85,7 @@ Each was applied alone, the full suite was run, and the change was reverted. All
 The flush mutation removed `flush` and `fsync` together. No test shows that `fsync` alone is needed;
 it is there for power loss.
 
-## Fresh-clone proof
+## Fresh-clone proof (first round)
 
 Commit `91a7824`, cloned from GitHub into a new temp folder on macOS, with an empty uv package cache:
 
@@ -107,11 +109,55 @@ machine, so the Python download was not tested here.
    about paid work. Changing it means saving partial CLIP and YOLO results.
 2. **Should a finished paid extraction be reused on the next run?** Today, as before, a run after a
    finished one pays for every image again. Reuse would save money, but a changed backend or prompt
-   would then be ignored unless the backend is recorded with each result.
+   would then be ignored unless the settings are recorded with the finished results too.
 
 ## Noticed, not changed
 
 - If `metadata.jsonl` is missing, `extract_corpus` treats it as an empty library and replaces
   `entities.jsonl` with an empty file.
 - `scripts/a1_feasibility_probe.py` still reads `data` and `input_images` from the current directory,
-  so it must be run from the repo folder.
+  so it must be run from the repo folder. From elsewhere it stops earlier, with
+  `ModuleNotFoundError: No module named 'src'` (review L5).
+
+## Fix round 1, after the blind review
+
+Review: [blind-review-fixes-2026-12-25.md](blind-review-fixes-2026-12-25.md). Tests were written first:
+with them on the old code, 30 failed. (Two inert stand-ins for the new settings API were added so the
+tests could load.)
+
+| Finding | Disposition |
+|---|---|
+| H1 mixed results on resume | Fixed, cases A, B and C |
+| M1 malformed key file prints the key | Fixed for both backends |
+| M2 two untested promises | Tests added; both mutations now caught |
+| `%` encoding survivor | Test names now hold `%` and an accent; caught |
+| L3 duplicated id paid for twice | Fixed, on a line H1 already changed |
+| L4 empty key file hides a good one | Now a clear error naming the file (M1). `doctor.py` still says `present` |
+| L2 two extractions at once | Not fixed; the README now says to run one at a time |
+| L1, L5, L6 | Not fixed: outside the lines this round changed |
+
+**How H1 works now**
+- Each backend declares what determines its output: backend name, model, prompt hash, and every
+  request option or generation setting. The two on-device ones also record a version: `transformers`
+  for Florence-2; `ocrmac` and macOS for `ocrmac`. Both backends' settings are saved in the partial file.
+- **Different, undeclared or unrecorded settings:** the run stops before any backend call, changes no
+  file, prints both settings, and says how to finish the old run or start over. Files from before this
+  change count as unrecorded.
+- **Rows that a finished run did not use** (their images left the manifest) move to
+  `entities.set-aside-<n>.jsonl`, with a warning. They are kept, but never read back.
+- **A kill between the final write and the clean-up** is recognised by a digest of the finished result,
+  so the next run starts afresh.
+- **Not detected:** a provider changing a model behind the same name, new Florence-2 weights under the
+  same name, a different compute device, and edits to a backend's own code (for example its image
+  resizing) that do not touch a declared constant.
+
+**Class of H1: saved results reused without recording what produced them.** The first round tested that
+resuming skips finished work, but never that it refuses work that is no longer valid.
+
+Author-side checks added for the class:
+1. `test_every_constant_a_backend_uses_is_part_of_its_settings` finds each constant a backend uses,
+   changes it, and fails if the settings stay the same. A new prompt or option cannot be forgotten.
+2. Rule for any saved result that is reused: before review, test that changing each input stops the
+   reuse, that rows of a finished run do not return, and that a stop at each step of the clean-up is safe.
+
+Proof on the pushed commit: recorded in the next commit.

@@ -152,8 +152,12 @@ def _browser_target(html_path: Path, link: str) -> Path:
 @pytest.mark.parametrize("input_folder", ["OUTSIDE", "input_images"])
 def test_fallback_links_open_the_original_photo(tmp_path, input_folder, viz_folder):
     project = tmp_path / "project"
-    library = tmp_path / "It's #1 Photos" if input_folder == "OUTSIDE" else project / input_folder
-    photo = library / "2024" / "a b.jpg"
+    library = (
+        tmp_path / "It's #1 100%20 Photos é"
+        if input_folder == "OUTSIDE"
+        else project / input_folder
+    )
+    photo = library / "2024" / "a b%41é.jpg"
     photo.parent.mkdir(parents=True)
     photo.write_bytes(b"not an image")  # preview generation fails, so the fallback is used
 
@@ -167,10 +171,12 @@ def test_fallback_links_open_the_original_photo(tmp_path, input_folder, viz_fold
     }
     data = project / "data"
     data.mkdir(parents=True)
-    row = {"image_id": "img_1", "relative_path": "2024/a b.jpg", "filename": "a b.jpg"}
+    row = {"image_id": "img_1", "relative_path": "2024/a b%41é.jpg", "filename": "a.jpg"}
     (data / "metadata.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     record = {"relative_path": row["relative_path"], "status": "complete", "deleted": False}
-    (data / "processed.json").write_text(json.dumps({"images": {"img_1": record}}))
+    (data / "processed.json").write_text(
+        json.dumps({"images": {"img_1": record}}), encoding="utf-8"
+    )
 
     export_graph_json(build_graph(config, project), data / "graph_data.json")
     out = project / viz_folder / "index.html"
@@ -183,7 +189,7 @@ def test_fallback_links_open_the_original_photo(tmp_path, input_folder, viz_fold
         "tooltip": photo,
     }
     if (input_folder, viz_folder) == ("input_images", "viz"):
-        assert links["image"] == "../input_images/2024/a%20b.jpg"  # unchanged default
+        assert links["image"] == "../input_images/2024/a%20b%2541%C3%A9.jpg"  # unchanged default
 
 
 @pytest.mark.parametrize(

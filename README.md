@@ -127,8 +127,13 @@ Edit `config.yaml` for model names and thresholds:
 
 ### `data/entities.jsonl` (A1 entity extraction only)
 - Per image: `image_id`, `entities`, `ocr_text`. Written only when every image is done.
-- `data/entities.partial.jsonl` holds the finished images of an interrupted extraction. The next
-  extraction reuses them, whichever backend made them; delete the file to start over.
+- `data/entities.partial.jsonl` holds the finished images of an interrupted extraction, with the
+  backend, model, prompt hash and options that made them. The next extraction reuses them only if
+  all of those are unchanged. Otherwise it stops, changes nothing, and names both settings: go back
+  to the saved settings to finish that run, or move the file away to start over (and pay again).
+- `data/entities.set-aside-<n>.jsonl` holds saved images that had left `metadata.jsonl` when a run
+  finished. It is kept because it was paid for, and never read back.
+- Run one extraction at a time per data folder.
 
 ### `data/graph_data.json`
 - `nodes[]`: image/object nodes

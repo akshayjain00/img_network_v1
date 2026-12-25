@@ -228,7 +228,7 @@ The graph step compares every photo with every other photo in one run, so its me
     ```
     You should see: the same JSON as step 17, with that config's count.
     - Re-runs process only new or changed photos. But each re-run still reads every photo once to check for changes, so expect minutes even when nothing is new.
-    - **For `run`, progress is saved only when the extraction stage finishes.** If you interrupt it partway, the next run starts that stage over. This stage runs on your laptop, so an interruption costs time, not money. (The A1 probe's paid extraction is different: it saves each photo as it finishes, in `entities.partial.jsonl` in the data folder, and resumes from there.)
+    - **For `run`, progress is saved only when the extraction stage finishes.** If you interrupt it partway, the next run starts that stage over. This stage runs on your laptop, so an interruption costs time, not money. (The A1 probe's paid extraction is different: it saves each photo as it finishes, in `entities.partial.jsonl` in the data folder, and resumes from there if the backend, model, prompt and options are unchanged.)
 
 23. **View and search:**
     ```powershell
@@ -251,7 +251,7 @@ All outputs go inside `C:\dev\img_network`, and all of them are git-ignored:
 
 ## Checks without make
 
-Windows has no `make`. These are the plain equivalents. All passed on the Mac fresh clone: 212 tests in the full suite, and 207 in the `make verify` subset.
+Windows has no `make`. These are the plain equivalents. All passed on the Mac fresh clone: 246 tests in the full suite, and 241 in the `make verify` subset.
 ```powershell
 uv run ruff check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests
 uv run ruff format --check src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py tests
