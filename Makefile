@@ -1,5 +1,6 @@
-.PHONY: verify
-GATED = src/connections src/device.py src/image_meta.py src/preflight.py
+.PHONY: verify doctor requirements
+# Windows has no make: every target has a plain `uv run ...` equivalent in README.md.
+GATED = src/connections src/device.py src/image_meta.py src/preflight.py scripts/doctor.py
 verify:
 	ruff check $(GATED) tests
 	ruff format --check $(GATED) tests
@@ -16,4 +17,13 @@ verify:
 	       tests/test_a1_split.py tests/test_a1_cards.py \
 	       tests/test_a1_freeze.py tests/test_a1_determinism.py \
 	       tests/test_a1_verdict.py \
-	       tests/test_windows_portability.py -q
+	       tests/test_windows_portability.py tests/test_doctor.py -q
+
+doctor:
+	python scripts/doctor.py
+
+# Regenerate the pip-compatible requirements files after changing pyproject.toml.
+requirements:
+	uv lock
+	uv export --locked --no-hashes --no-emit-project --no-dev --format requirements-txt -o requirements.txt
+	uv export --locked --no-hashes --no-emit-project --only-group dev --format requirements-txt -o requirements-dev.txt
