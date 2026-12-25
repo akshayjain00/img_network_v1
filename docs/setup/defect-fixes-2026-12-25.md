@@ -85,7 +85,20 @@ it is there for power loss.
 
 ## Fresh-clone proof
 
-Pending: run against the pushed commit and recorded in the next commit.
+Commit `91a7824`, cloned from GitHub into a new temp folder on macOS, with an empty uv package cache:
+
+| Step | Result |
+|---|---|
+| `uv sync --locked` | exit 0, 117 packages installed |
+| `scripts/doctor.py` | only the expected `FAIL  input folder  not found` |
+| `uv run make verify` | exit 0, 207 passed; ruff and mypy clean |
+| `uv run pytest tests -q` | 212 passed |
+| `main.py run` with no input folder | exit 1, `Input folder not found: ...`, folder not created |
+| Doctor on a config with 4 synthetic photos outside the repo | `RESULT: PASS` |
+| `main.py run` on that config | **not completed**: this network blocks `huggingface.co`, so CLIP could not download |
+
+So a full `run` with the real CLIP model remains unverified. uv used a Python 3.11 already on the
+machine, so the Python download was not tested here.
 
 ## Open decisions
 
