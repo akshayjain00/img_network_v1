@@ -47,11 +47,11 @@ def _build_preview_image(src_path: Path, dst_path: Path, size: int = 160) -> Non
 
 
 def _prepare_preview_map(
-    graph_nodes: list[dict[str, Any]], out_html: Path
+    graph_nodes: list[dict[str, Any]], out_html: Path, input_dir: Path | None = None
 ) -> dict[str, str]:
     preview_map: dict[str, str] = {}
-    project_root = out_html.parent.parent
-    input_dir = project_root / "input_images"
+    if input_dir is None:
+        input_dir = out_html.parent.parent / "input_images"
     preview_dir = out_html.parent / "previews"
 
     for node in graph_nodes:
@@ -80,14 +80,16 @@ def _prepare_preview_map(
     return preview_map
 
 
-def _image_tooltip(node: dict[str, Any]) -> str:
+def _image_tooltip(node: dict[str, Any], preview_src: str | None = None) -> str:
     filename = node.get("filename") or node.get("label") or node["id"]
     thumbnail = node.get("thumbnail_path")
     objects = node.get("contains_objects", [])
     objects_text = ", ".join(objects[:20]) if objects else "None"
 
     lines = [f"<b>{filename}</b>"]
-    if thumbnail:
+    if preview_src:
+        lines.append(f"<br><img src='{preview_src}' width='220' loading='lazy' />")
+    elif thumbnail:
         lines.append(
             f"<br><img src='{_to_web_path(str(thumbnail))}' width='220' loading='lazy' />"
         )
@@ -99,6 +101,7 @@ def render_pyvis(
     graph_json_path: Path,
     out_html: Path,
     highlight_image_ids: list[str] | None = None,
+    input_dir: Path | None = None,
 ) -> None:
     try:
         from pyvis.network import Network
@@ -107,7 +110,7 @@ def render_pyvis(
 
     graph_data = load_json(graph_json_path, {"nodes": [], "links": []})
     highlight_set = set(highlight_image_ids or [])
-    preview_map = _prepare_preview_map(graph_data.get("nodes", []), out_html)
+    preview_map = _prepare_preview_map(graph_data.get("nodes", []), out_html, input_dir)
 
     net = Network(
         height="900px",
@@ -133,7 +136,7 @@ def render_pyvis(
             border_width = 3
 
         if node_type == "image":
-            title = _image_tooltip(node)
+            title = _image_tooltip(node, preview_map.get(node_id))
             image_src = preview_map.get(node_id) or _to_web_path(
                 str(node.get("thumbnail_path", ""))
             )

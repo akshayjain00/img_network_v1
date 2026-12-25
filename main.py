@@ -57,7 +57,7 @@ def _visualize_default(config: dict, project_root: Path, out_name: str) -> Path:
         _build_and_export(config, project_root)
 
     out_html = viz_dir / out_name
-    render_pyvis(graph_json, out_html)
+    render_pyvis(graph_json, out_html, input_dir=paths["input_dir"])
     return out_html
 
 
@@ -213,7 +213,9 @@ def command_search(config: dict, project_root: Path, query: str, k: int) -> int:
 
     highlighted = [result.image_id for result in results]
     out_html = viz_dir / "index_search.html"
-    render_pyvis(graph_json, out_html, highlight_image_ids=highlighted)
+    render_pyvis(
+        graph_json, out_html, highlight_image_ids=highlighted, input_dir=paths["input_dir"]
+    )
 
     print(json.dumps({"search": payload, "visualization": str(out_html)}, indent=2))
     return 0

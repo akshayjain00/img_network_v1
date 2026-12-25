@@ -15,4 +15,5 @@ verify:
 	       tests/test_a1_match.py tests/test_a1_diversity.py \
 	       tests/test_a1_split.py tests/test_a1_cards.py \
 	       tests/test_a1_freeze.py tests/test_a1_determinism.py \
-	       tests/test_a1_verdict.py -q
+	       tests/test_a1_verdict.py \
+	       tests/test_windows_portability.py -q

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -144,6 +145,5 @@ def retry_with_backoff(
 
 
 def check_free_disk_gb(path: Path) -> float:
-    usage = os.statvfs(path)
-    free_bytes = usage.f_bavail * usage.f_frsize
-    return free_bytes / (1024**3)
+    # shutil.disk_usage works on Windows too; os.statvfs is POSIX-only.
+    return shutil.disk_usage(path).free / (1024**3)
